@@ -18,15 +18,24 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android build-tools & platform
+      - name: Setup Android SDK (manual)
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          set -e
+          export ANDROID_HOME="$HOME/android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd "$ANDROID_HOME"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d cmdline-tools
+          mv cmdline-tools/cmdline-tools cmdline-tools/latest
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
 
       - name: Download Godot 4.3 + export templates
         run: |
+          set -e
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
           mv Godot_v4.3-stable_linux.x86_64 godot
@@ -39,6 +48,7 @@ jobs:
 
       - name: Generate debug keystore
         run: |
+          set -e
           keytool -genkey -v -keystore debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
@@ -48,7 +58,7 @@ jobs:
           set -e
           mkdir -p scenes scripts build
 
-          # project.godot
+          # ---------- project.godot ----------
           printf '%s\n' \
             'config_version=5' \
             '' \
@@ -107,7 +117,7 @@ jobs:
             '}' \
             > project.godot
 
-          # export_presets.cfg
+          # ---------- export_presets.cfg ----------
           printf '%s\n' \
             '[preset.0]' \
             '' \
@@ -149,7 +159,7 @@ jobs:
             'screen/support_xlarge=true' \
             > export_presets.cfg
 
-          # icon.svg
+          # ---------- icon.svg ----------
           printf '%s\n' \
             '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">' \
             '  <rect width="128" height="128" fill="#2d8c3a"/>' \
@@ -158,7 +168,7 @@ jobs:
             '</svg>' \
             > icon.svg
 
-          # scenes/Main.tscn
+          # ---------- scenes/Main.tscn ----------
           printf '%s\n' \
             '[gd_scene load_steps=4 format=3]' \
             '' \
@@ -189,7 +199,7 @@ jobs:
             'shadow_enabled = true' \
             > scenes/Main.tscn
 
-          # scenes/Player.tscn
+          # ---------- scenes/Player.tscn ----------
           printf '%s\n' \
             '[gd_scene load_steps=4 format=3]' \
             '' \
@@ -217,7 +227,7 @@ jobs:
             'current = true' \
             > scenes/Player.tscn
 
-          # scenes/Car.tscn
+          # ---------- scenes/Car.tscn ----------
           printf '%s\n' \
             '[gd_scene load_steps=4 format=3]' \
             '' \
@@ -239,7 +249,7 @@ jobs:
             'mesh = SubResource("mesh")' \
             > scenes/Car.tscn
 
-          # scripts/Game.gd
+          # ---------- scripts/Game.gd ----------
           printf '%s\n' \
             'extends Node3D' \
             '' \
@@ -396,7 +406,7 @@ jobs:
             '                    mission_label.text = "Next marker..."' \
             > scripts/Game.gd
 
-          # scripts/Player.gd
+          # ---------- scripts/Player.gd ----------
           printf '%s\n' \
             'extends CharacterBody3D' \
             '' \
@@ -502,7 +512,7 @@ jobs:
             '    move_and_slide()' \
             > scripts/Player.gd
 
-          # scripts/Car.gd
+          # ---------- scripts/Car.gd ----------
           printf '%s\n' \
             'extends CharacterBody3D' \
             '' \
@@ -546,7 +556,7 @@ jobs:
             '    move_and_slide()' \
             > scripts/Car.gd
 
-          # scripts/Wanted.gd
+          # ---------- scripts/Wanted.gd ----------
           printf '%s\n' \
             'extends Node' \
             '' \
