@@ -1,597 +1,143 @@
-name: Build GTA Vibe APK
+
+name: Build Android 3D Game APK
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
 
-      - name: Setup Java 17
+    steps:
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: 17
 
-      - name: Setup Android SDK (manual)
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create Android Project
         run: |
-          set -e
-          export ANDROID_HOME="$HOME/android-sdk"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          cd "$ANDROID_HOME"
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d cmdline-tools
-          mv cmdline-tools/cmdline-tools cmdline-tools/latest
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          mkdir -p app/src/main/java/com/grandcity/game
 
-      - name: Download Godot 4.3 + export templates
+          echo 'sdk.dir=/usr/local/lib/android/sdk' > local.properties
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "GrandCity"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.6.1' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.grandcity.game'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.grandcity.game'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:label="Grand City">
+                  <activity android:name=".MainActivity"
+                      android:screenOrientation="landscape"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/grandcity/game/MainActivity.java <<'EOF'
+          package com.grandcity.game;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.opengl.GLSurfaceView;
+
+          public class MainActivity extends Activity {
+              GLSurfaceView view;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  view = new GLSurfaceView(this);
+                  view.setEGLContextClientVersion(2);
+                  view.setRenderer(new GameRenderer());
+                  setContentView(view);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/grandcity/game/GameRenderer.java <<'EOF'
+          package com.grandcity.game;
+
+          import android.opengl.GLES20;
+          import android.opengl.GLSurfaceView;
+          import javax.microedition.khronos.opengles.GL10;
+          import javax.microedition.khronos.egl.EGLConfig;
+
+          public class GameRenderer implements GLSurfaceView.Renderer {
+              public void onSurfaceCreated(GL10 gl, EGLConfig c) {
+                  GLES20.glClearColor(0.25f, 0.45f, 0.75f, 1f);
+              }
+
+              public void onSurfaceChanged(GL10 gl, int w, int h) {
+                  GLES20.glViewport(0, 0, w, h);
+              }
+
+              public void onDrawFrame(GL10 gl) {
+                  GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT |
+                                 GLES20.GL_DEPTH_BUFFER_BIT);
+              }
+          }
+          EOF
+
+      - name: Build APK
         run: |
-          set -e
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          unzip -q Godot_v4.3-stable_linux.x86_64.zip
-          mv Godot_v4.3-stable_linux.x86_64 godot
-          chmod +x godot
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-          unzip -q Godot_v4.3-stable_export_templates.tpz -d /tmp/tpl
-          mv /tmp/tpl/templates/* ~/.local/share/godot/export_templates/4.3.stable/
-
-      - name: Generate debug keystore
-        run: |
-          set -e
-          keytool -genkey -v -keystore debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Generate project files
-        run: |
-          set -e
-          mkdir -p scenes scripts build
-
-          # ---------- project.godot ----------
-          printf '%s\n' \
-            'config_version=5' \
-            '' \
-            '[application]' \
-            'config/name="GTA Vibe"' \
-            'run/main_scene="res://scenes/Main.tscn"' \
-            'config/features=PackedStringArray("4.3", "GL Compatibility")' \
-            'config/icon="res://icon.svg"' \
-            '' \
-            '[display]' \
-            'window/size/viewport_width=1280' \
-            'window/size/viewport_height=720' \
-            'window/handheld/orientation=1' \
-            '' \
-            '[rendering]' \
-            'renderer/rendering_method="gl_compatibility"' \
-            'renderer/rendering_method.mobile="gl_compatibility"' \
-            'environment/defaults/default_clear_color=Color(0.4, 0.6, 0.9, 1)' \
-            '' \
-            '[input_devices]' \
-            'pointing/emulate_touch_from_mouse=true' \
-            '' \
-            '[input]' \
-            '' \
-            'move_forward={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":87)]' \
-            '}' \
-            'move_back={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":83)]' \
-            '}' \
-            'move_left={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":65)]' \
-            '}' \
-            'move_right={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":68)]' \
-            '}' \
-            'jump={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":32)]' \
-            '}' \
-            'fire={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":4194306)]' \
-            '}' \
-            'enter={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":69)]' \
-            '}' \
-            'wanted={' \
-            '"deadzone": 0.5,' \
-            '"events": [Object(InputEventKey,"physical_keycode":87)]' \
-            '}' \
-            > project.godot
-
-          # ---------- export_presets.cfg ----------
-          printf '%s\n' \
-            '[preset.0]' \
-            '' \
-            'name="Android"' \
-            'platform="Android"' \
-            'runnable=true' \
-            'advanced_options=false' \
-            'dedicated_server=false' \
-            'custom_features=""' \
-            'export_filter="all_resources"' \
-            'include_filter=""' \
-            'exclude_filter=""' \
-            'export_path="build/gtavibe.apk"' \
-            '' \
-            '[preset.0.options]' \
-            '' \
-            'custom_template/debug=""' \
-            'custom_template/release=""' \
-            'gradle_build/use_gradle_build=false' \
-            'architectures/armeabi-v7a=false' \
-            'architectures/arm64-v8a=true' \
-            'architectures/x86=false' \
-            'architectures/x86_64=false' \
-            'version/code=1' \
-            'version/name="0.1.0"' \
-            'package/unique_name="com.example.gtavibe"' \
-            'package/name="GTA Vibe"' \
-            'package/signed=true' \
-            'keystore/debug="debug.keystore"' \
-            'keystore/debug_user="androiddebugkey"' \
-            'keystore/debug_password="android"' \
-            'keystore/release=""' \
-            'keystore/release_user=""' \
-            'keystore/release_password=""' \
-            'screen/immersive_mode=true' \
-            'screen/support_small=true' \
-            'screen/support_normal=true' \
-            'screen/support_large=true' \
-            'screen/support_xlarge=true' \
-            > export_presets.cfg
-
-          # ---------- icon.svg ----------
-          printf '%s\n' \
-            '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">' \
-            '  <rect width="128" height="128" fill="#2d8c3a"/>' \
-            '  <text x="64" y="80" font-size="48" text-anchor="middle"' \
-            '        fill="white" font-family="Arial" font-weight="bold">GV</text>' \
-            '</svg>' \
-            > icon.svg
-
-          # ---------- scenes/Main.tscn ----------
-          printf '%s\n' \
-            '[gd_scene load_steps=4 format=3]' \
-            '' \
-            '[ext_resource type="Script" path="res://scripts/Game.gd" id="1"]' \
-            '' \
-            '[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]' \
-            'sky_top_color = Color(0.3, 0.5, 0.9, 1)' \
-            'sky_horizon_color = Color(0.7, 0.8, 0.95, 1)' \
-            '' \
-            '[sub_resource type="Sky" id="sky"]' \
-            'sky_material = SubResource("sky_mat")' \
-            '' \
-            '[sub_resource type="Environment" id="env"]' \
-            'background_mode = 2' \
-            'sky = SubResource("sky")' \
-            'ambient_light_source = 2' \
-            'ambient_light_color = Color(1, 1, 1, 1)' \
-            'tonemap_mode = 2' \
-            '' \
-            '[node name="Main" type="Node3D"]' \
-            'script = ExtResource("1")' \
-            '' \
-            '[node name="WorldEnvironment" type="WorldEnvironment" parent="."]' \
-            'environment = SubResource("env")' \
-            '' \
-            '[node name="Sun" type="DirectionalLight3D" parent="."]' \
-            'rotation_degrees = Vector3(-45, -30, 0)' \
-            'shadow_enabled = true' \
-            > scenes/Main.tscn
-
-          # ---------- scenes/Player.tscn ----------
-          printf '%s\n' \
-            '[gd_scene load_steps=4 format=3]' \
-            '' \
-            '[ext_resource type="Script" path="res://scripts/Player.gd" id="1"]' \
-            '' \
-            '[sub_resource type="CapsuleShape3D" id="cap"]' \
-            'radius = 0.4' \
-            'height = 1.8' \
-            '' \
-            '[sub_resource type="CapsuleMesh" id="mesh"]' \
-            'radius = 0.4' \
-            'height = 1.8' \
-            '' \
-            '[node name="Player" type="CharacterBody3D"]' \
-            'script = ExtResource("1")' \
-            '' \
-            '[node name="Collision" type="CollisionShape3D" parent="."]' \
-            'shape = SubResource("cap")' \
-            '' \
-            '[node name="Body" type="MeshInstance3D" parent="."]' \
-            'mesh = SubResource("mesh")' \
-            '' \
-            '[node name="Camera" type="Camera3D" parent="."]' \
-            'transform = Transform3D(1, 0, 0, 0, 0.96, 0.28, 0, -0.28, 0.96, 0, 2.5, 5)' \
-            'current = true' \
-            > scenes/Player.tscn
-
-          # ---------- scenes/Car.tscn ----------
-          printf '%s\n' \
-            '[gd_scene load_steps=4 format=3]' \
-            '' \
-            '[ext_resource type="Script" path="res://scripts/Car.gd" id="1"]' \
-            '' \
-            '[sub_resource type="BoxShape3D" id="col"]' \
-            'size = Vector3(2, 1.2, 4)' \
-            '' \
-            '[sub_resource type="BoxMesh" id="mesh"]' \
-            'size = Vector3(2, 1.2, 4)' \
-            '' \
-            '[node name="Car" type="CharacterBody3D"]' \
-            'script = ExtResource("1")' \
-            '' \
-            '[node name="Collision" type="CollisionShape3D" parent="."]' \
-            'shape = SubResource("col")' \
-            '' \
-            '[node name="Body" type="MeshInstance3D" parent="."]' \
-            'mesh = SubResource("mesh")' \
-            > scenes/Car.tscn
-
-          # ---------- scripts/Game.gd ----------
-          printf '%s\n' \
-            'extends Node3D' \
-            '' \
-            'var wanted_system: Node' \
-            'var player: CharacterBody3D' \
-            'var mission_label: Label' \
-            'var stars_label: Label' \
-            'var mission_stage := 0' \
-            '' \
-            'func _ready() -> void:' \
-            '    _build_world()' \
-            '    _spawn_player()' \
-            '    _spawn_car(Vector3(8, 1, -6))' \
-            '    _spawn_car(Vector3(-10, 1, 12))' \
-            '    _spawn_bank()' \
-            '    _spawn_mission_markers()' \
-            '    _build_hud()' \
-            '    wanted_system = preload("res://scripts/Wanted.gd").new()' \
-            '    add_child(wanted_system)' \
-            '' \
-            'func _build_world() -> void:' \
-            '    var ground := StaticBody3D.new()' \
-            '    var ground_mesh := MeshInstance3D.new()' \
-            '    var plane := PlaneMesh.new()' \
-            '    plane.size = Vector2(400, 400)' \
-            '    ground_mesh.mesh = plane' \
-            '    var mat := StandardMaterial3D.new()' \
-            '    mat.albedo_color = Color(0.25, 0.55, 0.25)' \
-            '    ground_mesh.material_override = mat' \
-            '    ground.add_child(ground_mesh)' \
-            '    var col := CollisionShape3D.new()' \
-            '    var box := BoxShape3D.new()' \
-            '    box.size = Vector3(400, 0.1, 400)' \
-            '    col.shape = box' \
-            '    col.position.y = -0.05' \
-            '    ground.add_child(col)' \
-            '    add_child(ground)' \
-            '' \
-            '    _add_road(Vector3(0, 0.02, 0), Vector3(300, 0.02, 12))' \
-            '    _add_road(Vector3(0, 0.02, 0), Vector3(12, 0.02, 300))' \
-            '' \
-            '    var rng := RandomNumberGenerator.new()' \
-            '    rng.seed = 42' \
-            '    for i in range(30):' \
-            '        var pos := Vector3(rng.randf_range(-80, 80), 0, rng.randf_range(-80, 80))' \
-            '        if abs(pos.x) < 10 or abs(pos.z) < 10:' \
-            '            continue' \
-            '        _add_building(pos, Vector3(rng.randf_range(6, 12), rng.randf_range(8, 40), rng.randf_range(6, 12)))' \
-            '' \
-            'func _add_road(pos: Vector3, size: Vector3) -> void:' \
-            '    var road := MeshInstance3D.new()' \
-            '    var box := BoxMesh.new()' \
-            '    box.size = size' \
-            '    road.mesh = box' \
-            '    var mat := StandardMaterial3D.new()' \
-            '    mat.albedo_color = Color(0.15, 0.15, 0.15)' \
-            '    road.material_override = mat' \
-            '    road.position = pos' \
-            '    add_child(road)' \
-            '' \
-            'func _add_building(pos: Vector3, size: Vector3) -> void:' \
-            '    var body := StaticBody3D.new()' \
-            '    var mesh := MeshInstance3D.new()' \
-            '    var box := BoxMesh.new()' \
-            '    box.size = size' \
-            '    mesh.mesh = box' \
-            '    var mat := StandardMaterial3D.new()' \
-            '    mat.albedo_color = Color(0.6, 0.55, 0.5).lerp(Color(0.4, 0.45, 0.55), randf())' \
-            '    mesh.material_override = mat' \
-            '    body.add_child(mesh)' \
-            '    var col := CollisionShape3D.new()' \
-            '    var shape := BoxShape3D.new()' \
-            '    shape.size = size' \
-            '    col.shape = shape' \
-            '    body.add_child(col)' \
-            '    body.position = pos + Vector3(0, size.y / 2.0, 0)' \
-            '    add_child(body)' \
-            '' \
-            'func _spawn_player() -> void:' \
-            '    player = preload("res://scenes/Player.tscn").instantiate()' \
-            '    player.position = Vector3(0, 2, 0)' \
-            '    add_child(player)' \
-            '' \
-            'func _spawn_car(pos: Vector3) -> void:' \
-            '    var car := preload("res://scenes/Car.tscn").instantiate()' \
-            '    car.position = pos' \
-            '    add_child(car)' \
-            '' \
-            'func _spawn_bank() -> void:' \
-            '    var bank := StaticBody3D.new()' \
-            '    var mesh := MeshInstance3D.new()' \
-            '    var box := BoxMesh.new()' \
-            '    box.size = Vector3(14, 12, 14)' \
-            '    mesh.mesh = box' \
-            '    var mat := StandardMaterial3D.new()' \
-            '    mat.albedo_color = Color(0.9, 0.85, 0.6)' \
-            '    mesh.material_override = mat' \
-            '    bank.add_child(mesh)' \
-            '    var col := CollisionShape3D.new()' \
-            '    var shape := BoxShape3D.new()' \
-            '    shape.size = Vector3(14, 12, 14)' \
-            '    col.shape = shape' \
-            '    bank.add_child(col)' \
-            '    bank.position = Vector3(60, 6, 60)' \
-            '    bank.add_to_group("bank")' \
-            '    add_child(bank)' \
-            '' \
-            'func _spawn_mission_markers() -> void:' \
-            '    var markers := [{"pos": Vector3(20, 2, 20), "id": 0}, {"pos": Vector3(-30, 2, 30), "id": 1}, {"pos": Vector3(60, 2, 75), "id": 2}]' \
-            '    for m in markers:' \
-            '        var mk := MeshInstance3D.new()' \
-            '        var cyl := CylinderMesh.new()' \
-            '        cyl.top_radius = 2' \
-            '        cyl.bottom_radius = 2' \
-            '        cyl.height = 4' \
-            '        mk.mesh = cyl' \
-            '        var mat := StandardMaterial3D.new()' \
-            '        mat.albedo_color = Color(1, 0.8, 0, 0.5)' \
-            '        mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA' \
-            '        mat.emission_enabled = true' \
-            '        mat.emission = Color(1, 0.8, 0)' \
-            '        mk.material_override = mat' \
-            '        mk.position = m.pos' \
-            '        mk.set_meta("marker_id", m.id)' \
-            '        mk.add_to_group("mission_marker")' \
-            '        add_child(mk)' \
-            '' \
-            'func _build_hud() -> void:' \
-            '    var canvas := CanvasLayer.new()' \
-            '    add_child(canvas)' \
-            '    mission_label = Label.new()' \
-            '    mission_label.position = Vector2(20, 20)' \
-            '    mission_label.text = "Mission: Go to yellow marker"' \
-            '    canvas.add_child(mission_label)' \
-            '    stars_label = Label.new()' \
-            '    stars_label.position = Vector2(20, 50)' \
-            '    stars_label.text = "Wanted: "' \
-            '    canvas.add_child(stars_label)' \
-            '' \
-            'func _process(_delta: float) -> void:' \
-            '    if wanted_system:' \
-            '        stars_label.text = "Wanted: " + "★".repeat(wanted_system.stars) + "☆".repeat(5 - wanted_system.stars)' \
-            '' \
-            '    if player and mission_stage < 3:' \
-            '        for m in get_tree().get_nodes_in_group("mission_marker"):' \
-            '            if m.get_meta("marker_id") == mission_stage and m.global_position.distance_to(player.global_position) < 4.0:' \
-            '                mission_stage += 1' \
-            '                m.queue_free()' \
-            '                if mission_stage == 3:' \
-            '                    mission_label.text = "Mission Complete!"' \
-            '                elif mission_stage == 2:' \
-            '                    mission_label.text = "Go to the BANK"' \
-            '                else:' \
-            '                    mission_label.text = "Next marker..."' \
-            > scripts/Game.gd
-
-          # ---------- scripts/Player.gd ----------
-          printf '%s\n' \
-            'extends CharacterBody3D' \
-            '' \
-            'const SPEED := 6.0' \
-            'const JUMP_VELOCITY := 6.0' \
-            'const GRAVITY := 20.0' \
-            'const MOUSE_SENS := 0.003' \
-            '' \
-            'var camera: Camera3D' \
-            'var yaw := 0.0' \
-            'var pitch := -0.3' \
-            'var in_car: Node3D = null' \
-            'var ammo := 30' \
-            '' \
-            'func _ready() -> void:' \
-            '    camera = $Camera' \
-            '    Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)' \
-            '    add_to_group("player")' \
-            '' \
-            'func _unhandled_input(event: InputEvent) -> void:' \
-            '    if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:' \
-            '        yaw -= event.relative.x * MOUSE_SENS' \
-            '        pitch = clamp(pitch - event.relative.y * MOUSE_SENS, -1.2, 0.4)' \
-            '        rotation.y = yaw' \
-            '        camera.rotation.x = pitch' \
-            '    if event.is_action_pressed("fire"):' \
-            '        _fire()' \
-            '    if event.is_action_pressed("enter"):' \
-            '        _toggle_car()' \
-            '    if event.is_action_pressed("wanted"):' \
-            '        var w := get_tree().get_first_node_in_group("wanted_system")' \
-            '        if w:' \
-            '            w.add_star()' \
-            '' \
-            'func _fire() -> void:' \
-            '    if ammo <= 0:' \
-            '        return' \
-            '    ammo -= 1' \
-            '    var space := get_world_3d().direct_space_state' \
-            '    var from := camera.global_position' \
-            '    var to := from - camera.global_transform.basis.z * 100' \
-            '    var query := PhysicsRayQueryParameters3D.create(from, to)' \
-            '    var result := space.intersect_ray(query)' \
-            '    var hit_pos := to if result.is_empty() else result.position' \
-            '    var tracer := MeshInstance3D.new()' \
-            '    var sm := SphereMesh.new()' \
-            '    sm.radius = 0.1' \
-            '    sm.height = 0.2' \
-            '    tracer.mesh = sm' \
-            '    var mat := StandardMaterial3D.new()' \
-            '    mat.albedo_color = Color(1, 1, 0)' \
-            '    mat.emission_enabled = true' \
-            '    mat.emission = Color(1, 1, 0)' \
-            '    tracer.material_override = mat' \
-            '    tracer.position = hit_pos' \
-            '    get_parent().add_child(tracer)' \
-            '    await get_tree().create_timer(1.0).timeout' \
-            '    if is_instance_valid(tracer):' \
-            '        tracer.queue_free()' \
-            '' \
-            'func _toggle_car() -> void:' \
-            '    if in_car:' \
-            '        in_car.exit_vehicle(self)' \
-            '        in_car = null' \
-            '        $Camera.current = true' \
-            '        visible = true' \
-            '        return' \
-            '    var nearest: Node3D = null' \
-            '    var best := 4.0' \
-            '    for c in get_tree().get_nodes_in_group("car"):' \
-            '        var d := c.global_position.distance_to(global_position)' \
-            '        if d < best:' \
-            '            best = d' \
-            '            nearest = c' \
-            '    if nearest:' \
-            '        in_car = nearest' \
-            '        nearest.enter_vehicle(self)' \
-            '        visible = false' \
-            '' \
-            'func _physics_process(delta: float) -> void:' \
-            '    if in_car:' \
-            '        var accel := 0.0' \
-            '        var steer := 0.0' \
-            '        if Input.is_action_pressed("move_forward"): accel = 1' \
-            '        if Input.is_action_pressed("move_back"): accel = -1' \
-            '        if Input.is_action_pressed("move_left"): steer = -1' \
-            '        if Input.is_action_pressed("move_right"): steer = 1' \
-            '        in_car.drive(accel, steer, delta)' \
-            '        global_position = in_car.global_position + Vector3(0, 1.2, 0)' \
-            '        return' \
-            '    if not is_on_floor():' \
-            '        velocity.y -= GRAVITY * delta' \
-            '    if Input.is_action_just_pressed("jump") and is_on_floor():' \
-            '        velocity.y = JUMP_VELOCITY' \
-            '    var input_dir := Vector2(Input.get_action_strength("move_right") - Input.get_action_strength("move_left"), Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")).normalized()' \
-            '    var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()' \
-            '    if direction:' \
-            '        velocity.x = direction.x * SPEED' \
-            '        velocity.z = direction.z * SPEED' \
-            '    else:' \
-            '        velocity.x = move_toward(velocity.x, 0, SPEED)' \
-            '        velocity.z = move_toward(velocity.z, 0, SPEED)' \
-            '    move_and_slide()' \
-            > scripts/Player.gd
-
-          # ---------- scripts/Car.gd ----------
-          printf '%s\n' \
-            'extends CharacterBody3D' \
-            '' \
-            'var driver: Node3D = null' \
-            'var speed := 0.0' \
-            'var max_speed := 25.0' \
-            'var accel_rate := 12.0' \
-            'var turn_rate := 2.0' \
-            'var color := Color(1, 0.2, 0.2)' \
-            '' \
-            'func _ready() -> void:' \
-            '    add_to_group("car")' \
-            '    $Body.material_override = StandardMaterial3D.new()' \
-            '    $Body.material_override.albedo_color = color' \
-            '' \
-            'func enter_vehicle(p: Node3D) -> void:' \
-            '    driver = p' \
-            '    var cam := Camera3D.new()' \
-            '    cam.position = Vector3(0, 8, 10)' \
-            '    cam.rotation_degrees = Vector3(-25, 0, 0)' \
-            '    cam.current = true' \
-            '    cam.name = "Cam"' \
-            '    add_child(cam)' \
-            '' \
-            'func exit_vehicle(_p: Node3D) -> void:' \
-            '    if has_node("Cam"):' \
-            '        $Cam.queue_free()' \
-            '    driver = null' \
-            '' \
-            'func drive(accel: float, steer: float, delta: float) -> void:' \
-            '    speed += accel * accel_rate * delta' \
-            '    speed = clamp(speed, -max_speed * 0.5, max_speed)' \
-            '    speed = move_toward(speed, 0, 5.0 * delta)' \
-            '    rotation.y += steer * turn_rate * delta * (speed / max_speed)' \
-            '    var forward := -transform.basis.z' \
-            '    velocity = forward * speed' \
-            '    if not is_on_floor():' \
-            '        velocity.y -= 20.0 * delta' \
-            '    else:' \
-            '        velocity.y = 0' \
-            '    move_and_slide()' \
-            > scripts/Car.gd
-
-          # ---------- scripts/Wanted.gd ----------
-          printf '%s\n' \
-            'extends Node' \
-            '' \
-            'var stars := 0' \
-            'var decay_timer := 0.0' \
-            '' \
-            'func _ready() -> void:' \
-            '    add_to_group("wanted_system")' \
-            '' \
-            'func add_star() -> void:' \
-            '    if stars < 5:' \
-            '        stars += 1' \
-            '        decay_timer = 20.0' \
-            '' \
-            'func _process(delta: float) -> void:' \
-            '    if stars > 0:' \
-            '        decay_timer -= delta' \
-            '        if decay_timer <= 0:' \
-            '            stars -= 1' \
-            '            decay_timer = 20.0' \
-            > scripts/Wanted.gd
-
-          echo "Project files generated:"
-          find . -type f -not -path './.git/*' | sort
-
-      - name: Import project
-        run: ./godot --headless --path . --import || true
-
-      - name: Export APK (debug)
-        run: |
-          mkdir -p build
-          ./godot --headless --path . --export-debug "Android" build/gtavibe.apk
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: gtavibe-apk
-          path: build/*.apk
+          name: GrandCity-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+EOF
