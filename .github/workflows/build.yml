@@ -1,8 +1,11 @@
 
-name: Build Android 3D Game APK
+name: Grand City Android Build
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -18,11 +21,11 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Create Android Project
+      - name: Create Project
+        shell: bash
         run: |
           mkdir -p app/src/main/java/com/grandcity/game
-
-          echo 'sdk.dir=/usr/local/lib/android/sdk' > local.properties
+          mkdir -p logs
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -70,9 +73,11 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:theme="@android:style/Theme.Material.NoActionBar"
-                  android:label="Grand City">
-                  <activity android:name=".MainActivity"
+              <application
+                  android:label="Grand City"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
                       android:screenOrientation="landscape"
                       android:exported="true">
                       <intent-filter>
@@ -92,12 +97,10 @@ jobs:
           import android.opengl.GLSurfaceView;
 
           public class MainActivity extends Activity {
-              GLSurfaceView view;
-
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  view = new GLSurfaceView(this);
+                  GLSurfaceView view = new GLSurfaceView(this);
                   view.setEGLContextClientVersion(2);
                   view.setRenderer(new GameRenderer());
                   setContentView(view);
@@ -129,15 +132,38 @@ jobs:
           }
           EOF
 
-      - name: Build APK
+      - name: Build APK and Save Logs
+        shell: bash
         run: |
-          gradle wrapper --gradle-version 8.7
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          set +e
 
-      - name: Upload APK
+          gradle wrapper --gradle-version 8.7 \
+            > logs/build.txt 2>&1
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug \
+              --stacktrace \
+              --info >> logs/build.txt 2>&1
+          else
+            echo "Gradle wrapper creation failed" \
+              >> logs/build.txt
+          fi
+
+          RESULT=$?
+
+          echo "" >> logs/build.txt
+          echo "BUILD EXIT CODE: $RESULT" >> logs/build.txt
+
+          exit $RESULT
+
+      - name: Upload APK and Logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: GrandCity-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-EOF
+          name: GrandCity-APK-and-Logs
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            logs/build.txt
+          if-no-files-found: warn
+          retention-days: 3
