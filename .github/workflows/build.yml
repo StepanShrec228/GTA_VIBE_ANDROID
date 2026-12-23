@@ -99,26 +99,34 @@ jobs:
 
           const CELL = 40.0
           const N = 6
-          const WEAPONS = [
-              {"name": "Пистолет", "dmg": 34, "delay": 0.4, "price": 0},
-              {"name": "Автомат", "dmg": 22, "delay": 0.1, "price": 2000},
-              {"name": "Дробовик", "dmg": 100, "delay": 0.9, "price": 3500}]
-          # Сюжет добавляется сюда: тип цели, текст, точка, награда
-          const MISSIONS = [
-              {"type": "car", "text": "Угони машину", "pos": Vector3.ZERO, "pay": 200},
-              {"type": "goto", "text": "Отвези посылку (жёлтый)", "pos": Vector3(200, 0, 200), "pay": 800},
-              {"type": "bank", "text": "Ограбь банк (зелёный)", "pos": Vector3.ZERO, "pay": 1000},
-              {"type": "escape", "text": "Уйди от полиции", "pos": Vector3.ZERO, "pay": 3000}]
+          const WEAPONS = [["Пистолет", 34, 0.4, 0], ["Автомат", 22, 0.1, 2000], ["Дробовик", 100, 0.9, 3500]]
+          # Сюжет добавляется сюда: тип, текст, награда
+          const MISSIONS = [["car", "Угони машину", 200], ["goto", "Отвези посылку (жёлтый луч)", 800], ["bank", "Ограбь сейф в банке", 1000], ["escape", "Уйди от полиции", 3000]]
+          # имя, верх, рубашка, штаны, волосы, обувь, борода, капюшон, ремень, короткий рукав
+          const HEROES = [
+              ["Макс", "111114", "eeeeee", "0c0c0f", "a88a64", "111111", true, true, false, false],
+              ["Виктор", "17171b", "", "55718f", "2e1f16", "3b2a20", false, false, true, true],
+              ["Денис", "1c6b3c", "", "1f355e", "6b4a2b", "151515", false, true, false, false]]
+          const CLASSES = [
+              ["Бродяга,Копейка,Шмель,Пиксель,Малыш,Жук,Искра,Воробей,Кнопка", 3000, 20],
+              ["Комета,Барон,Волга-М,Вектор,Атлас,Сенатор,Орион,Регент,Посол", 12000, 25],
+              ["Компас,Гранит,Тайга,Буран,Медведь,Навигатор,Эверест,Рысь,Кедр", 30000, 26],
+              ["Бык,Фермер,Мамонт,Тягач,Ковбой,Зубр,Карьер,Шериф,Дальнобой", 22000, 23],
+              ["Стрела,Оса,Ястреб,Шторм,Клинок,Пантера,Вихрь,Гепард,Молния", 90000, 34],
+              ["Феникс GT,Россо 488,Торо Эво,Химера,Аполлон,Титан V12,Мираж,Зевс,Империя", 250000, 44]]
+          const PAINT = ["c4121f", "f57c00", "f1f1f1", "15151a", "1565c0", "2e7d32", "f4c20d", "6a1b9a", "9e9e9e"]
 
+          var mats = {}
+          var heroes = []
+          var money = [500, 1500, 1000]
+          var hero = 0
           var player: CharacterBody3D
           var car: CharacterBody3D = null
           var cam: Camera3D
-          var sun: DirectionalLight3D
           var hud: Label
           var cars = []
           var npcs = []
           var cops = []
-          var money = 500
           var hp = 100.0
           var stars = 0
           var calm = 0.0
@@ -126,260 +134,509 @@ jobs:
           var rob = 0.0
           var bank_wait = 0.0
           var spawn_t = 0.0
+          var clock = 0.0
           var mission = 0
           var weapon = 0
           var owned = [0]
-          var ammo = 120
+          var ammo = 150
+          var yaw = 0.0
+          var pitch = 0.35
+          var look_wait = 0.0
+          var crouch = false
+          var jump = false
           var stick = Vector2.ZERO
           var stick_id = -1
           var stick_from = Vector2.ZERO
+          var look_id = -1
           var fire_id = -1
           var buttons = {}
+          var knob: Panel
+          var base: Panel
           var marker: MeshInstance3D
-          var bank_pos = Vector3(100, 0, 80)
-          var shop_pos = Vector3(160, 0, 120)
-          var home = Vector3(120, 1, 120)
+          var lamps = []
+          var vault = Vector3(100, 0, 54)
+          var shop = Vector3(180, 0, 140)
+          var goal = Vector3(200, 0, 200)
 
-          func mat(c: Color, glow = false) -> StandardMaterial3D:
-              var m = StandardMaterial3D.new()
-              m.albedo_color = c
-              m.roughness = 0.6
-              if glow:
-                  m.emission_enabled = true
+          func mat(c: Color, metal = 0.0, rough = 0.7, glow = false) -> StandardMaterial3D:
+              var key = str(c, metal, rough, glow)
+              if not mats.has(key):
+                  var m = StandardMaterial3D.new()
+                  m.albedo_color = c
+                  m.metallic = metal
+                  m.roughness = rough
+                  m.emission_enabled = glow
                   m.emission = c
-              return m
+                  mats[key] = m
+              return mats[key]
 
-          func box(parent: Node, size: Vector3, pos: Vector3, c: Color, glow = false) -> MeshInstance3D:
+          func add(parent: Node, mesh: Mesh, pos: Vector3, m: Material, far = 0.0) -> MeshInstance3D:
               var mi = MeshInstance3D.new()
-              var mesh = BoxMesh.new()
-              mesh.size = size
-              mesh.material = mat(c, glow)
               mi.mesh = mesh
+              mi.material_override = m
               mi.position = pos
+              mi.visibility_range_end = far
               parent.add_child(mi)
               return mi
 
-          func shape(parent: Node, size: Vector3, pos: Vector3):
+          func box(p: Node, size: Vector3, pos: Vector3, m: Material, far = 0.0) -> MeshInstance3D:
+              var b = BoxMesh.new()
+              b.size = size
+              return add(p, b, pos, m, far)
+
+          func cyl(p: Node, r: float, h: float, pos: Vector3, m: Material, far = 0.0, top = -1.0) -> MeshInstance3D:
+              var c = CylinderMesh.new()
+              c.bottom_radius = r
+              c.top_radius = r if top < 0 else top
+              c.height = h
+              c.radial_segments = 14
+              c.rings = 1
+              return add(p, c, pos, m, far)
+
+          func ball(p: Node, r: float, pos: Vector3, m: Material, far = 80.0) -> MeshInstance3D:
+              var s = SphereMesh.new()
+              s.radius = r
+              s.height = r * 2
+              s.radial_segments = 14
+              s.rings = 7
+              return add(p, s, pos, m, far)
+
+          func shape(p: Node, size: Vector3, pos: Vector3) -> CollisionShape3D:
               var col = CollisionShape3D.new()
               var s = BoxShape3D.new()
               s.size = size
               col.shape = s
               col.position = pos
-              parent.add_child(col)
+              p.add_child(col)
+              return col
 
           func solid(size: Vector3, pos: Vector3, c: Color):
               var b = StaticBody3D.new()
               b.position = pos
               add_child(b)
-              box(b, size, Vector3.ZERO, c)
+              box(b, size, Vector3.ZERO, mat(c))
               shape(b, size, Vector3.ZERO)
 
-          func human(pos: Vector3, c: Color) -> CharacterBody3D:
+          func text(t: String, pos: Vector3, s = 180):
+              var l = Label3D.new()
+              l.text = t
+              l.font_size = s
+              l.outline_size = 30
+              l.position = pos
+              add_child(l)
+
+          # ---------- люди ----------
+          func dress(h: Node3D, o: Array):
+              var old = h.get_node_or_null("m")
+              if old:
+                  h.remove_child(old)
+                  old.queue_free()
+              var m = Node3D.new()
+              m.name = "m"
+              h.add_child(m)
+              var skin = mat(Color("d9a680"))
+              var top = mat(Color(o[1]))
+              var pants = mat(Color(o[3]))
+              var hair = mat(Color(o[4]))
+              var torso = cyl(m, 0.21, 0.62, Vector3(0, 1.22, 0), top, 0.0, 0.29)
+              torso.scale.z = 0.65
+              if o[2] != "":
+                  box(m, Vector3(0.17, 0.56, 0.02), Vector3(0, 1.23, -0.17), mat(Color(o[2])), 60.0)
+              if o[7]:
+                  ball(m, 0.15, Vector3(0, 1.45, 0.13), top)
+              if o[8]:
+                  box(m, Vector3(0.46, 0.07, 0.3), Vector3(0, 0.93, 0), mat(Color("4a2f1d")), 60.0)
+              cyl(m, 0.065, 0.12, Vector3(0, 1.57, 0), skin, 60.0)
+              ball(m, 0.15, Vector3(0, 1.74, 0), skin, 0.0).scale = Vector3(0.95, 1.15, 1)
+              ball(m, 0.158, Vector3(0, 1.82, 0.025), hair).scale = Vector3(1, 0.75, 1.05)
+              for x in [-0.055, 0.055]:
+                  ball(m, 0.018, Vector3(x, 1.76, -0.143), mat(Color("222222")), 30.0)
+              box(m, Vector3(0.03, 0.06, 0.04), Vector3(0, 1.72, -0.155), skin, 30.0)
+              box(m, Vector3(0.07, 0.012, 0.02), Vector3(0, 1.66, -0.14), mat(Color("8a4b45")), 30.0)
+              if o[6]:
+                  ball(m, 0.09, Vector3(0, 1.64, -0.075), hair).scale = Vector3(1.2, 0.7, 0.9)
+              var limbs = []
+              for s in [-1.0, 1.0]:
+                  var leg = Node3D.new()
+                  leg.position = Vector3(s * 0.12, 0.93, 0)
+                  m.add_child(leg)
+                  cyl(leg, 0.075, 0.82, Vector3(0, -0.42, 0), pants, 0.0, 0.11)
+                  box(leg, Vector3(0.15, 0.11, 0.3), Vector3(0, -0.86, -0.05), mat(Color(o[5])), 60.0)
+                  var arm = Node3D.new()
+                  arm.position = Vector3(s * 0.34, 1.46, 0)
+                  arm.rotation.z = s * 0.09
+                  m.add_child(arm)
+                  ball(arm, 0.095, Vector3.ZERO, top)
+                  cyl(arm, 0.065, 0.32, Vector3(0, -0.16, 0), top, 80.0, 0.085)
+                  cyl(arm, 0.045, 0.34, Vector3(0, -0.47, 0), skin if o[9] else top, 80.0, 0.065)
+                  ball(arm, 0.055, Vector3(0, -0.68, 0), skin).scale.y = 1.4
+                  limbs.append([leg, s])
+                  limbs.append([arm, -s])
+              h.set_meta("limbs", limbs)
+
+          func human(pos: Vector3, o: Array) -> CharacterBody3D:
               var h = CharacterBody3D.new()
               h.position = pos
               add_child(h)
-              shape(h, Vector3(0.8, 1.8, 0.8), Vector3(0, 0.9, 0))
-              box(h, Vector3(0.7, 0.8, 0.4), Vector3(0, 1.05, 0), c)
-              box(h, Vector3(0.4, 0.4, 0.4), Vector3(0, 1.68, 0), Color("e0ac69"))
-              for x in [-0.18, 0.18]:
-                  box(h, Vector3(0.25, 0.65, 0.3), Vector3(x, 0.33, 0), Color("222831"))
+              shape(h, Vector3(0.7, 1.9, 0.7), Vector3(0, 0.95, 0))
+              dress(h, o)
               h.set_meta("hp", 100)
+              h.set_meta("step", 0.0)
               h.set_meta("dir", Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU))
               return h
 
-          func vehicle(pos: Vector3, c: Color) -> CharacterBody3D:
+          func citizen() -> Array:
+              var c = Color.from_hsv(randf(), 0.6, 0.7).to_html(false)
+              return ["", c, "", ["1f355e", "333333", "8d7b5a"].pick_random(), ["2e1f16", "a88a64", "111111"].pick_random(), "222222", randf() < 0.2, randf() < 0.3, randf() < 0.5, randf() < 0.5]
+
+          func walk(b: CharacterBody3D, dir: Vector3, speed: float, delta: float):
+              b.velocity.x = dir.x * speed
+              b.velocity.z = dir.z * speed
+              b.velocity.y -= 20 * delta
+              if dir.length() > 0.1:
+                  b.rotation.y = atan2(-dir.x, -dir.z)
+              b.move_and_slide()
+              var step = b.get_meta("step") + delta * speed * dir.length() * 1.6
+              b.set_meta("step", step)
+              var swing = sin(step) * 0.6 if dir.length() > 0.1 else 0.0
+              for l in b.get_meta("limbs"):
+                  l[0].rotation.x = swing * l[1]
+
+          # ---------- машины ----------
+          func tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3):
+              if (b - a).cross(c - a).dot(n) > 0:
+                  var t = b
+                  b = c
+                  c = t
+              for v in [a, b, c]:
+                  st.set_normal(n)
+                  st.add_vertex(v)
+
+          func extrude(p: Node, pts: PackedVector2Array, w: float, m: Material, far = 0.0):
+              var st = SurfaceTool.new()
+              st.begin(Mesh.PRIMITIVE_TRIANGLES)
+              var idx = Geometry2D.triangulate_polygon(pts)
+              for side in [-1.0, 1.0]:
+                  for i in range(0, idx.size(), 3):
+                      var v = []
+                      for k in 3:
+                          var q = pts[idx[i + k]]
+                          v.append(Vector3(side * w / 2, q.y, q.x))
+                      tri(st, v[0], v[1], v[2], Vector3(side, 0, 0))
+              var area = 0.0
+              for i in pts.size():
+                  area += pts[i].cross(pts[(i + 1) % pts.size()])
+              for i in pts.size():
+                  var a = pts[i]
+                  var b = pts[(i + 1) % pts.size()]
+                  var d = (b - a).normalized() * signf(area)
+                  var n = Vector3(0, -d.x, d.y)
+                  var l = Vector3(-w / 2, 0, 0)
+                  var r = Vector3(w / 2, 0, 0)
+                  var va = Vector3(0, a.y, a.x)
+                  var vb = Vector3(0, b.y, b.x)
+                  tri(st, va + l, va + r, vb + r, n)
+                  tri(st, va + l, vb + r, vb + l, n)
+              add(p, st.commit(), Vector3.ZERO, m, far)
+
+          func poly(a: Array) -> PackedVector2Array:
+              var r = PackedVector2Array()
+              for i in range(0, a.size(), 2):
+                  r.append(Vector2(a[i], a[i + 1]))
+              return r
+
+          func vehicle(id: int, pos: Vector3) -> CharacterBody3D:
+              var t = int(id / 9)
               var v = CharacterBody3D.new()
               v.position = pos
               add_child(v)
-              shape(v, Vector3(2.2, 1.4, 4.4), Vector3(0, 0.9, 0))
-              box(v, Vector3(2.2, 0.7, 4.4), Vector3(0, 0.75, 0), c)
-              box(v, Vector3(1.9, 0.6, 2.2), Vector3(0, 1.4, 0.2), Color("1b2a41"))
-              for x in [-1.1, 1.1]:
-                  for z in [-1.4, 1.4]:
-                      box(v, Vector3(0.35, 0.8, 0.8), Vector3(x, 0.4, z), Color.BLACK)
+              shape(v, Vector3(2.1, 1.3, 4.5), Vector3(0, 0.9, 0))
+              var paint = mat(Color(PAINT[(id * 4) % PAINT.size()]), 0.6, 0.2)
+              var glass = mat(Color("16222f"), 0.9, 0.05)
+              var black = mat(Color("111111"))
+              var chrome = mat(Color("d0d4d8"), 1.0, 0.25)
+              var low = [-2.3, .4, -2.25, .8, -1.2, 1.0, 1.9, 1.05, 2.3, .95, 2.3, .4]
+              var cab = [[-1.0, 1.0, -.3, 1.65, 1.5, 1.65, 2.2, 1.0], [-1.0, 1.0, -.2, 1.6, .9, 1.6, 1.6, 1.0], [-1.2, 1.0, -.6, 1.85, 2.0, 1.85, 2.25, 1.0], [-1.1, 1.0, -.6, 1.85, .4, 1.85, .5, 1.0], [-.9, 1.0, 0.0, 1.45, .7, 1.45, 1.9, 1.0], [-1.2, .9, -.1, 1.3, .6, 1.3, 2.0, 1.0]][t]
+              if t >= 4:
+                  low = [-2.35, .35, -2.3, .6, -1.0, .9, 1.4, 1.05, 2.3, 1.0, 2.3, .4]
+              extrude(v, poly(low), 2.1, paint)
+              extrude(v, poly(cab), 1.75, glass)
+              box(v, Vector3(1.78, 0.08, cab[4] - cab[2]), Vector3(0, cab[3], (cab[2] + cab[4]) / 2), paint)
+              box(v, Vector3(1.79, cab[3] - 1.0, 0.1), Vector3(0, (cab[3] + 1.0) / 2, (cab[2] + cab[4]) / 2), paint, 70.0)
+              for x in [-1.02, 1.02]:
+                  for z in [-1.45, 1.45]:
+                      var w = Node3D.new()
+                      w.position = Vector3(x, 0.45 if t != 2 and t != 3 else 0.52, z)
+                      v.add_child(w)
+                      var r = w.position.y
+                      cyl(w, r, 0.32, Vector3.ZERO, black).rotation.z = PI / 2
+                      cyl(w, r * 0.65, 0.34, Vector3.ZERO, chrome if t < 5 else mat(Color("333333"), 1.0, 0.3), 70.0).rotation.z = PI / 2
+                      for k in 5:
+                          box(w, Vector3(0.36, r * 1.2, 0.06), Vector3.ZERO, black, 35.0).rotation.x = k * TAU / 5
+                  box(v, Vector3(0.25, 0.14, 0.18), Vector3(x * 1.08, 1.12, -0.8), paint, 50.0)
               for x in [-0.7, 0.7]:
-                  box(v, Vector3(0.4, 0.2, 0.1), Vector3(x, 0.8, -2.2), Color("fff3b0"), true)
+                  box(v, Vector3(0.45, 0.12, 0.08), Vector3(x, 0.68, -2.31), mat(Color("fffbe0"), 0.0, 0.2, true), 100.0)
+                  box(v, Vector3(0.6, 0.12, 0.08), Vector3(x, 0.85, 2.31), mat(Color("d50000"), 0.0, 0.3, true), 100.0)
+              box(v, Vector3(0.9, 0.22, 0.08), Vector3(0, 0.55, -2.33), black, 60.0)
+              box(v, Vector3(0.6, 0.16, 0.08), Vector3(0, 0.6, 2.33), mat(Color.WHITE), 40.0)
+              if t >= 4:
+                  box(v, Vector3(1.9, 0.07, 0.35), Vector3(0, 1.2, 2.1), black if t == 5 else paint, 80.0)
+              var names = CLASSES[t][0].split(",")
+              v.set_meta("name", "%s  $%d" % [names[id % 9], CLASSES[t][1] + (id % 9) * CLASSES[t][1] / 10])
+              v.set_meta("max", CLASSES[t][2] + (id % 9) * 0.5)
               v.set_meta("speed", 0.0)
-              v.set_meta("hp", 200)
+              v.set_meta("path", [])
+              v.set_meta("i", 0)
+              cars.append(v)
               return v
 
-          func street_point() -> Vector3:
-              return Vector3(randi_range(0, N) * CELL + 6.5, 0.2, randf() * N * CELL)
-
+          # ---------- мир ----------
           func _ready():
-              randomize()
               var env = Environment.new()
               var sky = Sky.new()
               sky.sky_material = ProceduralSkyMaterial.new()
               env.background_mode = Environment.BG_SKY
               env.sky = sky
               env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+              env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
               env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
               env.glow_enabled = true
-              env.fog_enabled = true
-              env.fog_density = 0.003
               var we = WorldEnvironment.new()
               we.environment = env
               add_child(we)
-              sun = DirectionalLight3D.new()
+              var sun = DirectionalLight3D.new()
               sun.shadow_enabled = true
-              sun.directional_shadow_max_distance = 80
+              sun.directional_shadow_max_distance = 60
               sun.rotation_degrees = Vector3(-50, 30, 0)
               add_child(sun)
               build_city()
-              player = human(home, Color("d62828"))
-              for i in 30:
-                  cars.append(vehicle(street_point(), Color.from_hsv(randf(), 0.7, 0.8)))
-              for i in 35:
-                  npcs.append(human(street_point(), Color.from_hsv(randf(), 0.5, 0.9)))
+              for i in 3:
+                  heroes.append(human(Vector3(127 + i * 2, 0.5, 130), HEROES[i]))
+              player = heroes[0]
+              for i in 54:
+                  if i < 20:
+                      var a = (i % 5 + 1) * CELL
+                      var path = [Vector3(a - 3, 0, -3), Vector3(a - 3, 0, 243), Vector3(a + 3, 0, 243), Vector3(a + 3, 0, -3)]
+                      if i >= 10:
+                          path = [Vector3(243, 0, a - 3), Vector3(-3, 0, a - 3), Vector3(-3, 0, a + 3), Vector3(243, 0, a + 3)]
+                      if i % 10 >= 5:
+                          path = [Vector3(-27, 0, -27), Vector3(-27, 0, 267), Vector3(267, 0, 267), Vector3(267, 0, -27)]
+                      var k = i % 4
+                      var v = vehicle(i * 7 % 54, path[k].lerp(path[(k + 1) % 4], randf()))
+                      v.set_meta("path", path)
+                      v.set_meta("i", (k + 1) % 4)
+                  else:
+                      var j = i - 20
+                      vehicle(i * 7 % 54, Vector3((j % 6) * CELL + 35, 0.1, int(j / 6) * CELL + 14 + (j % 2) * 10))
+              for i in 24:
+                  npcs.append(human(sidewalk(), citizen()))
               cam = Camera3D.new()
-              cam.far = 300
+              cam.far = 350
               add_child(cam)
-              cam.position = home + Vector3(0, 6, 10)
-              marker = box(self, Vector3(3, 20, 3), Vector3.ZERO, Color(1, 0.85, 0), true)
-              marker.mesh.material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-              marker.mesh.material.albedo_color.a = 0.35
+              marker = cyl(self, 1.5, 25, Vector3.ZERO, mat(Color(1, 0.85, 0, 0.35), 0.0, 1.0, true))
+              marker.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
               build_hud()
 
+          func sidewalk() -> Vector3:
+              return Vector3(randi_range(0, N - 1) * CELL + 7.5, 0.5, randf() * N * CELL)
+
           func build_city():
-              var size = N * CELL + 60
-              var mid = N * CELL / 2
-              solid(Vector3(size, 1, size), Vector3(mid, -0.5, mid), Color("33363b"))
+              solid(Vector3(360, 1, 360), Vector3(120, -0.5, 120), Color("34373c"))
+              var white = mat(Color("e8e8e8"))
+              var yellow = mat(Color("e0b020"))
               for i in N:
                   for j in N:
                       var p = Vector3(i * CELL + 20, 0, j * CELL + 20)
-                      box(self, Vector3(28, 0.1, 28), p + Vector3(0, 0.05, 0), Color("8d99a6"))
-                      if p.distance_to(Vector3(bank_pos.x, 0, bank_pos.z)) < 25 or p.distance_to(shop_pos) < 25:
+                      box(self, Vector3(28, 0.08, 28), p + Vector3(0, 0.04, 0), mat(Color("8b9096")))
+                      if (i == 2 and j == 1) or (i == 4 and j == 3):
                           continue
-                      var h = randf_range(8, 35)
-                      solid(Vector3(20, h, 20), p + Vector3(0, h / 2, 0), Color.from_hsv(randf(), 0.25, randf_range(0.5, 0.9)))
-                      for f in range(1, int(h / 4)):
-                          box(self, Vector3(20.1, 1.2, 20.1), p + Vector3(0, f * 4, 0), Color("5c7c99"))
+                      var h = 9.0 + (i * 13 + j * 7) % 26
+                      solid(Vector3(18, h, 18), p + Vector3(0, h / 2, 0), Color.from_hsv(fmod(i * 0.17 + j * 0.29, 1.0), 0.2, 0.75))
+                      for f in range(1, int(h / 3.5)):
+                          box(self, Vector3(18.1, 1.5, 18.1), p + Vector3(0, f * 3.5, 0), mat(Color("4a6a85"), 0.8, 0.1), 180.0)
               for k in N + 1:
-                  box(self, Vector3(0.3, 0.02, N * CELL), Vector3(k * CELL, 0.02, mid), Color.YELLOW)
-                  box(self, Vector3(N * CELL, 0.02, 0.3), Vector3(mid, 0.02, k * CELL), Color.YELLOW)
-              for s in [-1, 1]:
-                  solid(Vector3(size, 6, 1), Vector3(mid, 3, mid + s * size / 2), Color("555555"))
-                  solid(Vector3(1, 6, size), Vector3(mid + s * size / 2, 3, mid), Color("555555"))
-              for d in [[bank_pos, "БАНК", Color.GREEN], [shop_pos, "ОРУЖИЕ", Color.ORANGE]]:
-                  box(self, Vector3(5, 0.2, 5), d[0] + Vector3(0, 0.1, 0), d[2], true)
-                  var t = Label3D.new()
-                  t.text = d[1]
-                  t.font_size = 200
-                  t.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-                  t.position = d[0] + Vector3(0, 5, 0)
-                  add_child(t)
+                  for s in range(0, 48):
+                      box(self, Vector3(0.18, 0.02, 2.5), Vector3(k * CELL, 0.02, s * 5 + 2.5), white, 80.0)
+                      box(self, Vector3(2.5, 0.02, 0.18), Vector3(s * 5 + 2.5, 0.02, k * CELL), white, 80.0)
+              # шоссе вокруг города
+              for a in [-30.0, 270.0]:
+                  for off in [-0.3, 0.3, -7.0, 7.0]:
+                      var m = yellow if abs(off) < 1 else white
+                      box(self, Vector3(0.25, 0.02, 300), Vector3(a + off, 0.03, 120), m)
+                      box(self, Vector3(300, 0.02, 0.25), Vector3(120, 0.03, a + off), m)
+              for a in [-42.0, 282.0]:
+                  solid(Vector3(1, 1.5, 325), Vector3(a, 0.75, 120), Color("a0a0a0"))
+                  solid(Vector3(325, 1.5, 1), Vector3(120, 0.75, a), Color("a0a0a0"))
+              text("ШОССЕ", Vector3(120, 7, -30), 400)
+              # светофоры
+              for ax in 2:
+                  lamps.append([StandardMaterial3D.new(), StandardMaterial3D.new()])
+                  for m in lamps[ax]:
+                      m.emission_enabled = true
+              var dark = mat(Color("1c1c1c"))
+              for i in range(1, N):
+                  for j in range(1, N):
+                      for s in [-1.0, 1.0]:
+                          var p = Vector3(i * CELL + s * 7, 0, j * CELL + s * 7)
+                          cyl(self, 0.12, 5, p + Vector3(0, 2.5, 0), dark, 100.0)
+                          for ax in 2:
+                              var d = Vector3(0, 0, s * 0.25) if ax == 0 else Vector3(s * 0.25, 0, 0)
+                              box(self, Vector3(0.4, 1.0, 0.4), p + Vector3(0, 5.0 + ax, 0), dark, 100.0)
+                              for n in 2:
+                                  ball(self, 0.16, p + d + Vector3(0, 5.25 - n * 0.45 + ax, 0), lamps[ax][n], 90.0)
+              # банк: вход с юга
+              var stone = Color("d8cfb8")
+              solid(Vector3(20, 7, 0.6), Vector3(100, 3.5, 50), stone)
+              for x in [90.0, 110.0]:
+                  solid(Vector3(0.6, 7, 18), Vector3(x, 3.5, 59), stone)
+              for x in [93.5, 106.5]:
+                  solid(Vector3(7, 7, 0.6), Vector3(x, 3.5, 68), stone)
+              solid(Vector3(21, 0.6, 19), Vector3(100, 7.3, 59), Color("a89f8a"))
+              for x in [91.0, 95.0, 105.0, 109.0]:
+                  cyl(self, 0.6, 7, Vector3(x, 3.5, 70), mat(Color.WHITE))
+              text("★ БАНК ★", Vector3(100, 6, 68.6), 260)
+              box(self, Vector3(12, 0.05, 16), Vector3(100, 0.1, 59), mat(Color("7a1f2b")))
+              for x in [94.0, 106.0]:
+                  solid(Vector3(6, 1.2, 1), Vector3(x, 0.6, 58), Color("6d4a2f"))
+                  human(Vector3(x, 0.2, 65), ["", "26344f", "", "111111", "111111", "111111", false, false, true, false])
+              cyl(self, 2.2, 0.5, Vector3(100, 2.3, 50.5), mat(Color("b8bec6"), 1.0, 0.25)).rotation.x = PI / 2
+              for k in 9:
+                  box(self, Vector3(0.9, 0.35, 0.5), Vector3(94 + k % 3, 0.3 + int(k / 3) * 0.36, 52), mat(Color("ffca28"), 1.0, 0.25))
+              box(self, Vector3(3, 0.06, 3), vault + Vector3(0, 0.15, 0), mat(Color("00e676"), 0.0, 1.0, true))
+              # оружейный
+              solid(Vector3(10, 5, 4), shop + Vector3(0, 2.5, -8), Color("5d4037"))
+              text("ОРУЖИЕ", shop + Vector3(0, 6, -6))
+              box(self, Vector3(4, 0.06, 4), shop + Vector3(0, 0.15, 0), mat(Color("ff9100"), 0.0, 1.0, true))
+
+          # ---------- интерфейс ----------
+          func circle(layer: Node, d: float, alpha: float) -> Panel:
+              var p = Panel.new()
+              p.size = Vector2(d, d)
+              var s = StyleBoxFlat.new()
+              s.bg_color = Color(0, 0, 0, alpha)
+              s.border_color = Color(1, 1, 1, 0.7)
+              s.set_border_width_all(3)
+              s.set_corner_radius_all(int(d / 2))
+              p.add_theme_stylebox_override("panel", s)
+              layer.add_child(p)
+              return p
 
           func build_hud():
               var layer = CanvasLayer.new()
               add_child(layer)
               hud = Label.new()
-              hud.position = Vector2(20, 10)
-              hud.add_theme_font_size_override("font_size", 28)
+              hud.position = Vector2(30, 10)
+              hud.add_theme_font_size_override("font_size", 26)
               hud.add_theme_constant_override("outline_size", 8)
               hud.add_theme_color_override("font_outline_color", Color.BLACK)
               layer.add_child(hud)
-              var names = {"fire": "ОГОНЬ", "use": "МАШИНА", "gun": "ОРУЖИЕ", "buy": "КУПИТЬ"}
-              var y = 0
-              for key in names:
-                  var b = Panel.new()
-                  b.size = Vector2(170, 100)
-                  b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-                  b.position = get_viewport().get_visible_rect().size - Vector2(200, 130 + y * 120)
-                  b.modulate.a = 0.75
+              var vp = get_viewport().get_visible_rect().size
+              base = circle(layer, 220, 0.25)
+              knob = circle(layer, 90, 0.6)
+              var list = [["fire", "ОГОНЬ"], ["jump", "ПРЫЖОК"], ["duck", "ПРИСЕСТЬ"], ["car", "МАШИНА"], ["gun", "ОРУЖИЕ"], ["buy", "КУПИТЬ"], ["hero", "ГЕРОЙ"]]
+              for i in list.size():
+                  var b = circle(layer, 112, 0.4)
+                  b.position = vp - Vector2(150 + int(i / 4) * 125, 135 + (i % 4) * 122)
                   var l = Label.new()
-                  l.text = names[key]
-                  l.set_anchors_preset(Control.PRESET_FULL_RECT)
+                  l.text = list[i][1]
+                  l.size = b.size
                   l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
                   l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-                  l.add_theme_font_size_override("font_size", 26)
+                  l.add_theme_font_size_override("font_size", 18)
                   b.add_child(l)
-                  layer.add_child(b)
-                  buttons[key] = b
-                  y += 1
+                  buttons[list[i][0]] = b
 
           func _input(e):
+              var vp = get_viewport().get_visible_rect().size
               if e is InputEventScreenTouch:
-                  if e.pressed:
-                      for key in buttons:
-                          if buttons[key].get_global_rect().has_point(e.position):
-                              if key == "fire":
-                                  fire_id = e.index
-                              elif key == "use":
-                                  toggle_car()
-                              elif key == "gun":
-                                  weapon = owned[(owned.find(weapon) + 1) % owned.size()]
-                              else:
-                                  buy()
-                              return
-                      if e.position.x < get_viewport().get_visible_rect().size.x / 2:
-                          stick_id = e.index
-                          stick_from = e.position
-                  elif e.index == stick_id:
-                      stick_id = -1
-                      stick = Vector2.ZERO
-                  elif e.index == fire_id:
-                      fire_id = -1
-              elif e is InputEventScreenDrag and e.index == stick_id:
-                  stick = ((e.position - stick_from) / 100.0).limit_length(1.0)
+                  if not e.pressed:
+                      if e.index == stick_id:
+                          stick_id = -1
+                          stick = Vector2.ZERO
+                      if e.index == look_id:
+                          look_id = -1
+                      if e.index == fire_id:
+                          fire_id = -1
+                      return
+                  for key in buttons:
+                      if buttons[key].get_global_rect().has_point(e.position):
+                          press(key, e.index)
+                          return
+                  if e.position.x < vp.x * 0.45:
+                      stick_id = e.index
+                      stick_from = e.position
+                  else:
+                      look_id = e.index
+              elif e is InputEventScreenDrag:
+                  if e.index == stick_id:
+                      stick = ((e.position - stick_from) / 100.0).limit_length(1.0)
+                  elif e.index == look_id or e.index == fire_id:
+                      yaw -= e.relative.x * 0.006
+                      pitch = clamp(pitch + e.relative.y * 0.004, -0.1, 1.2)
+                      look_wait = 2.0
+
+          func press(key: String, index: int):
+              if key == "fire":
+                  fire_id = index
+              elif key == "jump":
+                  jump = true
+              elif key == "duck" and not car:
+                  set_crouch(not crouch)
+              elif key == "car":
+                  toggle_car()
+              elif key == "gun":
+                  weapon = owned[(owned.find(weapon) + 1) % owned.size()]
+              elif key == "buy":
+                  buy()
+              elif key == "hero" and not car and stars == 0:
+                  set_crouch(false)
+                  hero = (hero + 1) % 3
+                  player = heroes[hero]
+                  hp = 100.0
+
+          func set_crouch(on: bool):
+              crouch = on
+              player.get_node("m").scale.y = 0.65 if on else 1.0
+              var col = player.get_child(0)
+              col.shape.size.y = 1.25 if on else 1.9
+              col.position.y = col.shape.size.y / 2
 
           func me() -> Node3D:
               return car if car else player
 
           func toggle_car():
               if car:
-                  player.position = car.position + car.global_transform.basis.x * 2.5
+                  player.position = car.position + car.global_transform.basis.x * 2.5 + Vector3(0, 0.3, 0)
                   player.show()
                   player.get_child(0).disabled = false
                   car.set_meta("speed", 0.0)
                   car = null
                   return
+              set_crouch(false)
               for v in cars:
-                  if v.position.distance_to(player.position) < 4.5:
+                  if v.position.distance_to(player.position) < 5:
                       car = v
+                      v.set_meta("path", [])
                       player.hide()
                       player.get_child(0).disabled = true
                       return
 
           func buy():
-              if me().position.distance_to(shop_pos) > 6:
+              if me().position.distance_to(shop) > 6:
                   return
               for i in WEAPONS.size():
-                  if not i in owned and money >= WEAPONS[i].price:
-                      money -= WEAPONS[i].price
+                  if not i in owned and money[hero] >= WEAPONS[i][3]:
+                      money[hero] -= WEAPONS[i][3]
                       owned.append(i)
                       weapon = i
                       return
-              if money >= 300:
-                  money -= 300
+              if money[hero] >= 300:
+                  money[hero] -= 300
                   ammo += 90
 
           func crime(level: int):
               stars = min(5, max(stars, level))
               calm = 0.0
-
-          func shoot():
-              if car or cooldown > 0 or ammo <= 0:
-                  return
-              cooldown = WEAPONS[weapon].delay
-              ammo -= 1
-              var best: Node3D = null
-              var dist = 35.0
-              for t in npcs + cops:
-                  var d = player.position.distance_to(t.position)
-                  if d < dist and can_see(player, t):
-                      best = t
-                      dist = d
-              crime(1)
-              if best == null:
-                  return
-              player.look_at(Vector3(best.position.x, player.position.y, best.position.z))
-              var a = player.position + Vector3(0, 1.2, 0)
-              var b = best.position + Vector3(0, 1.2, 0)
-              var line = box(self, Vector3(0.05, 0.05, a.distance_to(b)), (a + b) / 2, Color.YELLOW, true)
-              line.look_at(b)
-              get_tree().create_timer(0.06).timeout.connect(line.queue_free)
-              damage(best, WEAPONS[weapon].dmg)
 
           func can_see(a: Node3D, b: Node3D) -> bool:
               var q = PhysicsRayQueryParameters3D.create(a.position + Vector3(0, 1.2, 0), b.position + Vector3(0, 1.2, 0))
@@ -387,7 +644,32 @@ jobs:
               var hit = get_world_3d().direct_space_state.intersect_ray(q)
               return hit.is_empty() or hit.collider == b
 
+          func shoot():
+              if car or cooldown > 0 or ammo <= 0:
+                  return
+              cooldown = WEAPONS[weapon][2]
+              ammo -= 1
+              var forward = Vector3.FORWARD.rotated(Vector3.UP, yaw)
+              player.rotation.y = yaw
+              var best: Node3D = null
+              var dist = 40.0
+              for t in npcs + cops:
+                  var to = t.position - player.position
+                  if to.length() < dist and forward.dot(to.normalized()) > 0.75 and can_see(player, t):
+                      best = t
+                      dist = to.length()
+              var a = player.position + Vector3(0, 1.3, 0)
+              var b = best.position + Vector3(0, 1.2, 0) if best else a + forward * 30
+              var line = box(self, Vector3(0.04, 0.04, a.distance_to(b)), (a + b) / 2, mat(Color.YELLOW, 0.0, 1.0, true))
+              line.look_at(b)
+              get_tree().create_timer(0.05).timeout.connect(line.queue_free)
+              if best:
+                  damage(best, WEAPONS[weapon][1])
+              else:
+                  crime(1)
+
           func damage(t: Node3D, amount: int):
+              crime(1)
               t.set_meta("hp", t.get_meta("hp") - amount)
               if t.get_meta("hp") > 0:
                   return
@@ -398,23 +680,55 @@ jobs:
               else:
                   npcs.erase(t)
                   crime(2)
-                  money += randi_range(20, 150)
-                  npcs.append(human(street_point(), Color.from_hsv(randf(), 0.5, 0.9)))
+                  money[hero] += randi_range(20, 150)
+                  npcs.append(human(sidewalk(), citizen()))
               t.queue_free()
 
-          func walk(b: CharacterBody3D, dir: Vector3, speed: float, delta: float):
-              b.velocity.x = dir.x * speed
-              b.velocity.z = dir.z * speed
-              b.velocity.y = 0.0 if b.is_on_floor() else b.velocity.y - 20 * delta
-              if dir.length() > 0.1:
-                  b.rotation.y = atan2(-dir.x, -dir.z)
-              b.move_and_slide()
+          # ---------- логика ----------
+          func traffic(delta):
+              var phase = fmod(clock, 16.0)
+              for ax in 2:
+                  var green = phase < 7 if ax == 0 else (phase >= 8 and phase < 15)
+                  for n in 2:
+                      var on = green == (n == 1)
+                      var c = Color.RED if n == 0 else Color.GREEN
+                      lamps[ax][n].albedo_color = c if on else c.darkened(0.8)
+                      lamps[ax][n].emission = c if on else Color.BLACK
+              for v in cars:
+                  var path = v.get_meta("path")
+                  if path.is_empty() or v.position.distance_to(player.position) < 4:
+                      continue
+                  var to = path[v.get_meta("i")] - v.position
+                  to.y = 0
+                  if to.length() < 0.5:
+                      v.set_meta("i", (v.get_meta("i") + 1) % path.size())
+                      continue
+                  var dir = to.normalized()
+                  v.rotation.y = atan2(-dir.x, -dir.z)
+                  var ax = 0 if abs(dir.z) > abs(dir.x) else 1
+                  var along = v.position.z if ax == 0 else v.position.x
+                  var ahead = fposmod(-along * signf(dir.z if ax == 0 else dir.x), CELL)
+                  var inside = v.position.x > 10 and v.position.x < 230 if ax == 0 else v.position.z > 10 and v.position.z < 230
+                  var stop = inside and ahead > 8 and ahead < 10 and not (phase < 7 if ax == 0 else (phase >= 8 and phase < 15))
+                  for o in cars:
+                      var d = o.position - v.position
+                      if o != v and d.length() < 6 and dir.dot(d.normalized()) > 0.9:
+                          stop = true
+                  if not stop:
+                      v.position += dir * min(9.0 * delta, to.length())
 
           func _physics_process(delta):
+              clock += delta
               cooldown -= delta
               bank_wait -= delta
+              traffic(delta)
+              for h in heroes:
+                  if h != player:
+                      walk(h, Vector3.ZERO, 0.0, delta)
               if car:
-                  var sp = move_toward(car.get_meta("speed"), -stick.y * 28, 18 * delta)
+                  var sp = move_toward(car.get_meta("speed"), -stick.y * car.get_meta("max"), 18 * delta)
+                  if jump:
+                      sp = move_toward(sp, 0.0, 15)
                   car.rotation.y -= stick.x * delta * 2.0 * clamp(sp / 8, -1.0, 1.0)
                   car.velocity = -car.global_transform.basis.z * sp
                   car.velocity.y = -5
@@ -426,27 +740,29 @@ jobs:
                           if n.position.distance_to(car.position) < 2.6:
                               damage(n, 100)
               else:
-                  walk(player, Vector3(stick.x, 0, stick.y), 8.0, delta)
+                  if jump and player.is_on_floor() and not crouch:
+                      player.velocity.y = 7.5
+                  walk(player, Vector3(stick.x, 0, stick.y).rotated(Vector3.UP, yaw), 3.5 if crouch else 8.0, delta)
                   if fire_id != -1:
                       shoot()
+              jump = false
               for n in npcs:
                   if randf() < 0.005 or n.is_on_wall():
                       n.set_meta("dir", Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU))
-                  walk(n, n.get_meta("dir"), 6.0 if stars > 0 else 2.0, delta)
+                  walk(n, n.get_meta("dir"), 6.0 if stars > 0 else 1.8, delta)
               police(delta)
               missions(delta)
 
           func police(delta):
               var pos = me().position
               spawn_t -= delta
-              if stars > 0 and cops.size() < stars * 3 and spawn_t <= 0:
+              if stars > 0 and cops.size() < stars * 2 and spawn_t <= 0:
                   spawn_t = 2.0
-                  var at = pos + Vector3(30, 0, 0).rotated(Vector3.UP, randf() * TAU)
-                  at.x = clamp(round(at.x / CELL) * CELL + 5, 0, N * CELL)
-                  at.z = clamp(at.z, 0, N * CELL)
+                  var at = pos + Vector3(28, 0, 0).rotated(Vector3.UP, randf() * TAU)
+                  at.x = clamp(round(at.x / CELL) * CELL + 5, -35.0, 275.0)
                   at.y = 0.5
-                  var c = human(at, Color("1d4ed8"))
-                  box(c, Vector3(0.5, 0.15, 0.5), Vector3(0, 1.95, 0), Color.RED, true)
+                  var c = human(at, ["", "1d3fa0", "", "10182e", "111111", "111111", false, false, true, false])
+                  cyl(c.get_node("m"), 0.18, 0.1, Vector3(0, 1.93, 0), mat(Color("10182e")))
                   c.set_meta("t", 1.0)
                   cops.append(c)
               var seen = false
@@ -466,59 +782,66 @@ jobs:
                       c.set_meta("t", c.get_meta("t") - delta)
                       if c.get_meta("t") <= 0:
                           c.set_meta("t", 1.2)
-                          if randf() < 0.5:
+                          if randf() < (0.25 if crouch else 0.5):
                               hp -= 4 if car else 8
               calm = 0.0 if seen else calm + delta
-              if stars > 0 and calm > 15:
+              if calm > 15:
                   stars = 0
               if hp <= 0:
                   if car:
                       toggle_car()
-                  player.position = home
+                  player.position = Vector3(127, 0.5, 130)
                   hp = 100.0
                   stars = 0
-                  money = int(money * 0.8)
+                  money[hero] = int(money[hero] * 0.8)
 
           func missions(delta):
-              var m = MISSIONS[mission]
+              var type = MISSIONS[mission][0]
               var pos = me().position
-              if pos.distance_to(bank_pos) < 4 and bank_wait <= 0 and not car:
+              if pos.distance_to(vault) < 3 and bank_wait <= 0 and not car:
                   crime(3)
                   rob += delta
-                  if rob > 5:
-                      money += 5000
+                  if rob > 6:
+                      money[hero] += 5000
                       rob = 0.0
                       bank_wait = 120.0
-                      if m.type == "bank":
+                      if type == "bank":
                           complete()
               else:
                   rob = 0.0
-              if m.type == "car" and car:
-                  complete()
-              elif m.type == "goto" and pos.distance_to(m.pos) < 6:
-                  complete()
-              elif m.type == "escape" and stars == 0:
+              if (type == "car" and car) or (type == "goto" and pos.distance_to(goal) < 7) or (type == "escape" and stars == 0):
                   complete()
 
           func complete():
-              money += MISSIONS[mission].pay
+              money[hero] += MISSIONS[mission][2]
               mission = (mission + 1) % MISSIONS.size()
 
           func _process(delta):
-              var t = me()
-              var back = Vector3(0, 7, 11)
+              var target = me().position + Vector3(0, 1.2 if crouch else 1.7, 0)
+              look_wait -= delta
+              if car and look_wait <= 0:
+                  yaw = lerp_angle(yaw, car.rotation.y, min(1.0, delta * 3))
+              var dist = 10.0 if car else 5.5
+              var want = target + Vector3(0, sin(pitch) * dist, cos(pitch) * dist).rotated(Vector3.UP, yaw)
+              var q = PhysicsRayQueryParameters3D.create(target, want)
+              q.exclude = [me().get_rid()]
+              var hit = get_world_3d().direct_space_state.intersect_ray(q)
+              if hit:
+                  want = hit.position.lerp(target, 0.1)
+              cam.position = want
+              cam.look_at(target)
+              var vp = get_viewport().get_visible_rect().size
+              var centre = stick_from if stick_id != -1 else Vector2(180, vp.y - 170)
+              base.position = centre - base.size / 2
+              knob.position = centre + stick * 80 - knob.size / 2
+              var type = MISSIONS[mission][0]
+              marker.visible = type == "goto" or type == "bank"
+              marker.position = (Vector3(100, 20, 59) if type == "bank" else goal + Vector3(0, 12, 0))
+              hud.text = "%s   $%d   HP %d   %s\n%s: %d\nЗадание: %s" % [HEROES[hero][0], money[hero], int(hp), "★".repeat(stars) + "☆".repeat(5 - stars), WEAPONS[weapon][0], ammo, MISSIONS[mission][1]]
               if car:
-                  back = car.global_transform.basis.z * 11 + Vector3(0, 6, 0)
-              cam.position = cam.position.lerp(t.position + back, min(1.0, delta * 5))
-              cam.look_at(t.position + Vector3(0, 1.5, 0))
-              sun.rotate_x(delta * 0.01)
-              sun.light_energy = clamp(-sun.global_transform.basis.z.y * -1.5, 0.1, 1.2)
-              var m = MISSIONS[mission]
-              marker.visible = m.type in ["goto", "bank"]
-              marker.position = (bank_pos if m.type == "bank" else m.pos) + Vector3(0, 10, 0)
-              hud.text = "$%d   HP %d   %s\n%s: %d\nЗадание: %s" % [money, int(hp), "★".repeat(stars) + "☆".repeat(5 - stars), WEAPONS[weapon].name, ammo, m.text]
+                  hud.text += "\n%s   %d км/ч" % [car.get_meta("name"), int(abs(car.get_meta("speed")) * 3.6)]
               if rob > 0:
-                  hud.text += "\nОграбление: %d%%" % int(rob * 20)
+                  hud.text += "\nОграбление: %d%%" % int(rob / 6 * 100)
           EOF
 
       - name: Check scripts
