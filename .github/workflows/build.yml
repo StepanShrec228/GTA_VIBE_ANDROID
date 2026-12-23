@@ -10,6 +10,8 @@ jobs:
     env:
       GV: "4.3"
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -315,6 +317,29 @@ jobs:
               var swing = sin(step) * 0.6 if dir.length() > 0.1 else 0.0
               for l in b.get_meta("limbs"):
                   l[0].rotation.x = swing * l[1]
+              if b.has_meta("joints"):
+                  var moving = dir.length() > 0.1
+                  for q in b.get_meta("joints"):
+                      q[0].rotation.x = -max(0.0, cos(step + q[2])) * 1.1 if moving else 0.0
+                      q[1].rotation.x = (0.9 if speed > 5 else 0.3) if moving else 0.12
+
+          func use_model(h: Node3D, i: int):
+              var old = h.get_node("m")
+              h.remove_child(old)
+              old.queue_free()
+              var m = Node3D.new()
+              m.name = "m"
+              h.add_child(m)
+              var s = load("res://hero%d.glb" % i).instantiate()
+              m.add_child(s)
+              var paint = StandardMaterial3D.new()
+              paint.vertex_color_use_as_albedo = true
+              paint.roughness = 0.75
+              for mi in s.find_children("*", "MeshInstance3D", true, false):
+                  mi.material_override = paint
+              var part = func(n: String) -> Node3D: return s.find_child(n, true, false)
+              h.set_meta("limbs", [[part.call("leg_L"), -1.0], [part.call("arm_L"), -1.0], [part.call("leg_R"), 1.0], [part.call("arm_R"), 1.0]])
+              h.set_meta("joints", [[part.call("shin_L"), part.call("fore_L"), 0.0], [part.call("shin_R"), part.call("fore_R"), PI]])
 
           # ---------- машины ----------
           func tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3):
@@ -432,6 +457,7 @@ jobs:
               build_city()
               for i in 3:
                   heroes.append(human(Vector3(127 + i * 2, 0.5, 130), HEROES[i]))
+                  use_model(heroes[i], i)
                   arm_gun(heroes[i], 0)
               player = heroes[0]
               for i in 54:
@@ -768,7 +794,7 @@ jobs:
                   old.queue_free()
               var n = Node3D.new()
               n.name = "gun"
-              n.position = Vector3(0, -0.7, 0)
+              n.position = Vector3(0, -0.56 if h.has_meta("joints") else -0.7, 0)
               arm.add_child(n)
               var steel = mat(Color("2b2e33"), 0.9, 0.3)
               if w < 3:
@@ -1004,6 +1030,7 @@ jobs:
               if not car and not busy and (fire_id != -1 or recoil > 0):
                   var arm = player.get_meta("limbs")[3][0]
                   arm.rotation.x = PI / 2 + recoil if weapon < 3 else recoil * 8
+                  player.get_meta("joints")[1][1].rotation.x = 0.0
               for gd in guards:
                   var aim = me().position - gd.position
                   if stars > 0 and aim.length() < 25 and can_see(gd, me()):
@@ -1126,6 +1153,79 @@ jobs:
               if rob > 0:
                   hud.text += "\nОграбление: %d%%" % int(rob / 6 * 100)
           EOF
+
+      - name: Prepare characters
+        run: |
+          test -f three_characters_smooth_skin_rig.glb || { echo "Положи three_characters_smooth_skin_rig.glb в корень репозитория"; exit 1; }
+          python3 - <<'PY'
+          import struct, json, re
+          d = open('three_characters_smooth_skin_rig.glb', 'rb').read()
+          n = struct.unpack('<I', d[12:16])[0]
+          src = json.loads(d[20:20+n])
+          rest = d[20+n:]
+          starts = [i for i, m in enumerate(src['meshes']) if re.fullmatch(r'pelvis(_\d+)?', m['name'])]
+          assert len(starts) == 3, starts
+          starts.append(len(src['meshes']))
+          S = 0.70710678
+          for h in range(3):
+              j = json.loads(json.dumps(src))
+              for k in ('skins', 'animations'):
+                  j.pop(k, None)
+              ids = range(starts[h], starts[h+1])
+              def center(i):
+                  a = j['accessors'][j['meshes'][i]['primitives'][0]['attributes']['POSITION']]
+                  return (a['min'][0] + a['max'][0]) / 2
+              cx = center(starts[h])
+              nodes = []
+              def node(name, parent=None, **kw):
+                  nodes.append(dict(name=name, **kw))
+                  if parent is not None:
+                      nodes[parent].setdefault('children', []).append(len(nodes) - 1)
+                  return len(nodes) - 1
+              root = node('root')
+              bones = {}
+              def bone(name, parent, pos, ppos, turn=0.0):
+                  p = node(name, parent, translation=[pos[k] - ppos[k] for k in range(3)])
+                  r = node(name + '_rest', p, rotation=[0, 0, turn, (1 - turn*turn) ** 0.5])
+                  bones[name] = (r, pos)
+                  return p
+              o = (0, 0, 0)
+              bone('body', root, o, o)
+              bone('head', root, (0, 1.58, 0), o)
+              for s, t in (('R', 1), ('L', -1)):
+                  sh, el = (0.25*t, 1.49, 0), (0.50*t, 1.49, 0)
+                  arm = bone('arm_' + s, root, sh, o, -S*t)
+                  # предплечье висит под плечом
+                  p = node('fore_' + s, arm, translation=[0, -0.25, 0])
+                  r = node('fore_' + s + '_rest', p, rotation=[0, 0, -S*t, S])
+                  bones['fore_' + s] = (r, el)
+                  hip, knee = (0.12*t, 0.93, 0), (0.13*t, 0.52, 0)
+                  leg = bone('leg_' + s, root, hip, o)
+                  bone('shin_' + s, leg, knee, hip)
+              for i in ids:
+                  m = j['meshes'][i]
+                  for p in m['primitives']:
+                      p['attributes'].pop('JOINTS_0', None)
+                      p['attributes'].pop('WEIGHTS_0', None)
+                  name = re.sub(r'_\d+$', '', m['name'])
+                  side = 'R' if center(i) - cx < 0 else 'L'
+                  if re.match('neck|head|ear|eye|brow|nose|mouth|hair|beard', name): b = 'head'
+                  elif name.startswith('upperarm'): b = 'arm_' + side
+                  elif re.match('forearm|hand|finger|thumb', name): b = 'fore_' + side
+                  elif name.startswith('thigh'): b = 'leg_' + side
+                  elif re.match('shin|knee|sole|shoe', name): b = 'shin_' + side
+                  else: b = 'body'
+                  parent, pv = bones[b]
+                  node('p%d' % i, parent, mesh=i, translation=[cx - pv[0], -pv[1], -pv[2]], rotation=[0, S, S, 0])
+              j['nodes'] = nodes
+              j['scenes'] = [{'nodes': [0]}]
+              j['scene'] = 0
+              js = json.dumps(j).encode()
+              js += b' ' * (-len(js) % 4)
+              out = b'glTF' + struct.pack('<II', 2, 20 + len(js) + len(rest)) + struct.pack('<I', len(js)) + b'JSON' + js + rest
+              open('game/hero%d.glb' % h, 'wb').write(out)
+              print('hero', h, len(ids), 'parts')
+          PY
 
       - name: Check scripts
         run: |
