@@ -1,169 +1,542 @@
-
-name: Grand City Android Build
+name: Build APK
 
 on:
+  push:
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    env:
+      GV: "4.3"
     steps:
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Create Project
-        shell: bash
+      - name: Install Godot
         run: |
-          mkdir -p app/src/main/java/com/grandcity/game
-          mkdir -p logs
+          BASE=https://github.com/godotengine/godot/releases/download/$GV-stable
+          wget -q $BASE/Godot_v$GV-stable_linux.x86_64.zip
+          wget -q $BASE/Godot_v$GV-stable_export_templates.tpz
+          unzip -q Godot_v$GV-stable_linux.x86_64.zip
+          sudo mv Godot_v$GV-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/$GV.stable
+          unzip -q Godot_v$GV-stable_export_templates.tpz
+          mv templates/* ~/.local/share/godot/export_templates/$GV.stable/
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "GrandCity"
-          include(":app")
-          EOF
-
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.6.1' apply false
-          }
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
-
-          android {
-              namespace 'com.grandcity.game'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId 'com.grandcity.game'
-                  minSdk 23
-                  targetSdk 28
-                  versionCode 1
-                  versionName '1.0'
-              }
-          }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application
-                  android:label="Grand City"
-                  android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:screenOrientation="landscape"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/grandcity/game/MainActivity.java <<'EOF'
-          package com.grandcity.game;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.opengl.GLSurfaceView;
-
-          public class MainActivity extends Activity {
-              @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  GLSurfaceView view = new GLSurfaceView(this);
-                  view.setEGLContextClientVersion(2);
-                  view.setRenderer(new GameRenderer());
-                  setContentView(view);
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/grandcity/game/GameRenderer.java <<'EOF'
-          package com.grandcity.game;
-
-          import android.opengl.GLES20;
-          import android.opengl.GLSurfaceView;
-          import javax.microedition.khronos.opengles.GL10;
-          import javax.microedition.khronos.egl.EGLConfig;
-
-          public class GameRenderer implements GLSurfaceView.Renderer {
-              public void onSurfaceCreated(GL10 gl, EGLConfig c) {
-                  GLES20.glClearColor(0.25f, 0.45f, 0.75f, 1f);
-              }
-
-              public void onSurfaceChanged(GL10 gl, int w, int h) {
-                  GLES20.glViewport(0, 0, w, h);
-              }
-
-              public void onDrawFrame(GL10 gl) {
-                  GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT |
-                                 GLES20.GL_DEPTH_BUFFER_BIT);
-              }
-          }
-          EOF
-
-      - name: Build APK and Save Logs
-        shell: bash
+      - name: Android setup
         run: |
-          set +e
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" > /dev/null || true
+          keytool -genkeypair -keystore $HOME/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Debug"
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
 
-          gradle wrapper --gradle-version 8.7 \
-            > logs/build.txt 2>&1
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
 
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug \
-              --stacktrace \
-              --info >> logs/build.txt 2>&1
-          else
-            echo "Gradle wrapper creation failed" \
-              >> logs/build.txt
-          fi
+      - name: Generate game
+        run: |
+          mkdir -p game && cd game
 
-          RESULT=$?
+          cat > project.godot <<'EOF'
+          config_version=5
 
-          echo "" >> logs/build.txt
-          echo "BUILD EXIT CODE: $RESULT" >> logs/build.txt
+          [application]
+          config/name="City Outlaw"
+          run/main_scene="res://main.tscn"
+          config/features=PackedStringArray("4.3", "Mobile")
 
-          exit $RESULT
+          [display]
+          window/size/viewport_width=1280
+          window/size/viewport_height=720
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+          window/handheld/orientation=4
 
-      - name: Upload APK and Logs
-        if: always()
-        uses: actions/upload-artifact@v4
+          [input_devices]
+          pointing/emulate_mouse_from_touch=false
+          pointing/emulate_touch_from_mouse=true
+
+          [rendering]
+          renderer/rendering_method="mobile"
+          textures/vram_compression/import_etc2_astc=true
+          anti_aliasing/quality/msaa_3d=1
+          EOF
+
+          cat > main.tscn <<'EOF'
+          [gd_scene load_steps=2 format=3]
+
+          [ext_resource type="Script" path="res://main.gd" id="1"]
+
+          [node name="Main" type="Node3D"]
+          script = ExtResource("1")
+          EOF
+
+          cat > export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path="city.apk"
+
+          [preset.0.options]
+          gradle_build/use_gradle_build=false
+          architectures/arm64-v8a=true
+          architectures/armeabi-v7a=true
+          package/unique_name="com.example.cityoutlaw"
+          package/name="City Outlaw"
+          screen/immersive_mode=true
+          EOF
+
+          cat > main.gd <<'EOF'
+          extends Node3D
+
+          const CELL = 40.0
+          const N = 6
+          const WEAPONS = [
+              {"name": "Пистолет", "dmg": 34, "delay": 0.4, "price": 0},
+              {"name": "Автомат", "dmg": 22, "delay": 0.1, "price": 2000},
+              {"name": "Дробовик", "dmg": 100, "delay": 0.9, "price": 3500}]
+          # Сюжет добавляется сюда: тип цели, текст, точка, награда
+          const MISSIONS = [
+              {"type": "car", "text": "Угони машину", "pos": Vector3.ZERO, "pay": 200},
+              {"type": "goto", "text": "Отвези посылку (жёлтый)", "pos": Vector3(200, 0, 200), "pay": 800},
+              {"type": "bank", "text": "Ограбь банк (зелёный)", "pos": Vector3.ZERO, "pay": 1000},
+              {"type": "escape", "text": "Уйди от полиции", "pos": Vector3.ZERO, "pay": 3000}]
+
+          var player: CharacterBody3D
+          var car: CharacterBody3D = null
+          var cam: Camera3D
+          var sun: DirectionalLight3D
+          var hud: Label
+          var cars = []
+          var npcs = []
+          var cops = []
+          var money = 500
+          var hp = 100.0
+          var stars = 0
+          var calm = 0.0
+          var cooldown = 0.0
+          var rob = 0.0
+          var bank_wait = 0.0
+          var spawn_t = 0.0
+          var mission = 0
+          var weapon = 0
+          var owned = [0]
+          var ammo = 120
+          var stick = Vector2.ZERO
+          var stick_id = -1
+          var stick_from = Vector2.ZERO
+          var fire_id = -1
+          var buttons = {}
+          var marker: MeshInstance3D
+          var bank_pos = Vector3(100, 0, 80)
+          var shop_pos = Vector3(160, 0, 120)
+          var home = Vector3(120, 1, 120)
+
+          func mat(c: Color, glow = false) -> StandardMaterial3D:
+              var m = StandardMaterial3D.new()
+              m.albedo_color = c
+              m.roughness = 0.6
+              if glow:
+                  m.emission_enabled = true
+                  m.emission = c
+              return m
+
+          func box(parent: Node, size: Vector3, pos: Vector3, c: Color, glow = false) -> MeshInstance3D:
+              var mi = MeshInstance3D.new()
+              var mesh = BoxMesh.new()
+              mesh.size = size
+              mesh.material = mat(c, glow)
+              mi.mesh = mesh
+              mi.position = pos
+              parent.add_child(mi)
+              return mi
+
+          func shape(parent: Node, size: Vector3, pos: Vector3):
+              var col = CollisionShape3D.new()
+              var s = BoxShape3D.new()
+              s.size = size
+              col.shape = s
+              col.position = pos
+              parent.add_child(col)
+
+          func solid(size: Vector3, pos: Vector3, c: Color):
+              var b = StaticBody3D.new()
+              b.position = pos
+              add_child(b)
+              box(b, size, Vector3.ZERO, c)
+              shape(b, size, Vector3.ZERO)
+
+          func human(pos: Vector3, c: Color) -> CharacterBody3D:
+              var h = CharacterBody3D.new()
+              h.position = pos
+              add_child(h)
+              shape(h, Vector3(0.8, 1.8, 0.8), Vector3(0, 0.9, 0))
+              box(h, Vector3(0.7, 0.8, 0.4), Vector3(0, 1.05, 0), c)
+              box(h, Vector3(0.4, 0.4, 0.4), Vector3(0, 1.68, 0), Color("e0ac69"))
+              for x in [-0.18, 0.18]:
+                  box(h, Vector3(0.25, 0.65, 0.3), Vector3(x, 0.33, 0), Color("222831"))
+              h.set_meta("hp", 100)
+              h.set_meta("dir", Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU))
+              return h
+
+          func vehicle(pos: Vector3, c: Color) -> CharacterBody3D:
+              var v = CharacterBody3D.new()
+              v.position = pos
+              add_child(v)
+              shape(v, Vector3(2.2, 1.4, 4.4), Vector3(0, 0.9, 0))
+              box(v, Vector3(2.2, 0.7, 4.4), Vector3(0, 0.75, 0), c)
+              box(v, Vector3(1.9, 0.6, 2.2), Vector3(0, 1.4, 0.2), Color("1b2a41"))
+              for x in [-1.1, 1.1]:
+                  for z in [-1.4, 1.4]:
+                      box(v, Vector3(0.35, 0.8, 0.8), Vector3(x, 0.4, z), Color.BLACK)
+              for x in [-0.7, 0.7]:
+                  box(v, Vector3(0.4, 0.2, 0.1), Vector3(x, 0.8, -2.2), Color("fff3b0"), true)
+              v.set_meta("speed", 0.0)
+              v.set_meta("hp", 200)
+              return v
+
+          func street_point() -> Vector3:
+              return Vector3(randi_range(0, N) * CELL + 6.5, 0.2, randf() * N * CELL)
+
+          func _ready():
+              randomize()
+              var env = Environment.new()
+              var sky = Sky.new()
+              sky.sky_material = ProceduralSkyMaterial.new()
+              env.background_mode = Environment.BG_SKY
+              env.sky = sky
+              env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+              env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+              env.glow_enabled = true
+              env.fog_enabled = true
+              env.fog_density = 0.003
+              var we = WorldEnvironment.new()
+              we.environment = env
+              add_child(we)
+              sun = DirectionalLight3D.new()
+              sun.shadow_enabled = true
+              sun.directional_shadow_max_distance = 80
+              sun.rotation_degrees = Vector3(-50, 30, 0)
+              add_child(sun)
+              build_city()
+              player = human(home, Color("d62828"))
+              for i in 30:
+                  cars.append(vehicle(street_point(), Color.from_hsv(randf(), 0.7, 0.8)))
+              for i in 35:
+                  npcs.append(human(street_point(), Color.from_hsv(randf(), 0.5, 0.9)))
+              cam = Camera3D.new()
+              cam.far = 300
+              add_child(cam)
+              cam.position = home + Vector3(0, 6, 10)
+              marker = box(self, Vector3(3, 20, 3), Vector3.ZERO, Color(1, 0.85, 0), true)
+              marker.mesh.material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+              marker.mesh.material.albedo_color.a = 0.35
+              build_hud()
+
+          func build_city():
+              var size = N * CELL + 60
+              var mid = N * CELL / 2
+              solid(Vector3(size, 1, size), Vector3(mid, -0.5, mid), Color("33363b"))
+              for i in N:
+                  for j in N:
+                      var p = Vector3(i * CELL + 20, 0, j * CELL + 20)
+                      box(self, Vector3(28, 0.1, 28), p + Vector3(0, 0.05, 0), Color("8d99a6"))
+                      if p.distance_to(Vector3(bank_pos.x, 0, bank_pos.z)) < 25 or p.distance_to(shop_pos) < 25:
+                          continue
+                      var h = randf_range(8, 35)
+                      solid(Vector3(20, h, 20), p + Vector3(0, h / 2, 0), Color.from_hsv(randf(), 0.25, randf_range(0.5, 0.9)))
+                      for f in range(1, int(h / 4)):
+                          box(self, Vector3(20.1, 1.2, 20.1), p + Vector3(0, f * 4, 0), Color("5c7c99"))
+              for k in N + 1:
+                  box(self, Vector3(0.3, 0.02, N * CELL), Vector3(k * CELL, 0.02, mid), Color.YELLOW)
+                  box(self, Vector3(N * CELL, 0.02, 0.3), Vector3(mid, 0.02, k * CELL), Color.YELLOW)
+              for s in [-1, 1]:
+                  solid(Vector3(size, 6, 1), Vector3(mid, 3, mid + s * size / 2), Color("555555"))
+                  solid(Vector3(1, 6, size), Vector3(mid + s * size / 2, 3, mid), Color("555555"))
+              for d in [[bank_pos, "БАНК", Color.GREEN], [shop_pos, "ОРУЖИЕ", Color.ORANGE]]:
+                  box(self, Vector3(5, 0.2, 5), d[0] + Vector3(0, 0.1, 0), d[2], true)
+                  var t = Label3D.new()
+                  t.text = d[1]
+                  t.font_size = 200
+                  t.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+                  t.position = d[0] + Vector3(0, 5, 0)
+                  add_child(t)
+
+          func build_hud():
+              var layer = CanvasLayer.new()
+              add_child(layer)
+              hud = Label.new()
+              hud.position = Vector2(20, 10)
+              hud.add_theme_font_size_override("font_size", 28)
+              hud.add_theme_constant_override("outline_size", 8)
+              hud.add_theme_color_override("font_outline_color", Color.BLACK)
+              layer.add_child(hud)
+              var names = {"fire": "ОГОНЬ", "use": "МАШИНА", "gun": "ОРУЖИЕ", "buy": "КУПИТЬ"}
+              var y = 0
+              for key in names:
+                  var b = Panel.new()
+                  b.size = Vector2(170, 100)
+                  b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+                  b.position = get_viewport().get_visible_rect().size - Vector2(200, 130 + y * 120)
+                  b.modulate.a = 0.75
+                  var l = Label.new()
+                  l.text = names[key]
+                  l.set_anchors_preset(Control.PRESET_FULL_RECT)
+                  l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+                  l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+                  l.add_theme_font_size_override("font_size", 26)
+                  b.add_child(l)
+                  layer.add_child(b)
+                  buttons[key] = b
+                  y += 1
+
+          func _input(e):
+              if e is InputEventScreenTouch:
+                  if e.pressed:
+                      for key in buttons:
+                          if buttons[key].get_global_rect().has_point(e.position):
+                              if key == "fire":
+                                  fire_id = e.index
+                              elif key == "use":
+                                  toggle_car()
+                              elif key == "gun":
+                                  weapon = owned[(owned.find(weapon) + 1) % owned.size()]
+                              else:
+                                  buy()
+                              return
+                      if e.position.x < get_viewport().get_visible_rect().size.x / 2:
+                          stick_id = e.index
+                          stick_from = e.position
+                  elif e.index == stick_id:
+                      stick_id = -1
+                      stick = Vector2.ZERO
+                  elif e.index == fire_id:
+                      fire_id = -1
+              elif e is InputEventScreenDrag and e.index == stick_id:
+                  stick = ((e.position - stick_from) / 100.0).limit_length(1.0)
+
+          func me() -> Node3D:
+              return car if car else player
+
+          func toggle_car():
+              if car:
+                  player.position = car.position + car.global_transform.basis.x * 2.5
+                  player.show()
+                  player.get_child(0).disabled = false
+                  car.set_meta("speed", 0.0)
+                  car = null
+                  return
+              for v in cars:
+                  if v.position.distance_to(player.position) < 4.5:
+                      car = v
+                      player.hide()
+                      player.get_child(0).disabled = true
+                      return
+
+          func buy():
+              if me().position.distance_to(shop_pos) > 6:
+                  return
+              for i in WEAPONS.size():
+                  if not i in owned and money >= WEAPONS[i].price:
+                      money -= WEAPONS[i].price
+                      owned.append(i)
+                      weapon = i
+                      return
+              if money >= 300:
+                  money -= 300
+                  ammo += 90
+
+          func crime(level: int):
+              stars = min(5, max(stars, level))
+              calm = 0.0
+
+          func shoot():
+              if car or cooldown > 0 or ammo <= 0:
+                  return
+              cooldown = WEAPONS[weapon].delay
+              ammo -= 1
+              var best: Node3D = null
+              var dist = 35.0
+              for t in npcs + cops:
+                  var d = player.position.distance_to(t.position)
+                  if d < dist and can_see(player, t):
+                      best = t
+                      dist = d
+              crime(1)
+              if best == null:
+                  return
+              player.look_at(Vector3(best.position.x, player.position.y, best.position.z))
+              var a = player.position + Vector3(0, 1.2, 0)
+              var b = best.position + Vector3(0, 1.2, 0)
+              var line = box(self, Vector3(0.05, 0.05, a.distance_to(b)), (a + b) / 2, Color.YELLOW, true)
+              line.look_at(b)
+              get_tree().create_timer(0.06).timeout.connect(line.queue_free)
+              damage(best, WEAPONS[weapon].dmg)
+
+          func can_see(a: Node3D, b: Node3D) -> bool:
+              var q = PhysicsRayQueryParameters3D.create(a.position + Vector3(0, 1.2, 0), b.position + Vector3(0, 1.2, 0))
+              q.exclude = [a.get_rid()]
+              var hit = get_world_3d().direct_space_state.intersect_ray(q)
+              return hit.is_empty() or hit.collider == b
+
+          func damage(t: Node3D, amount: int):
+              t.set_meta("hp", t.get_meta("hp") - amount)
+              if t.get_meta("hp") > 0:
+                  return
+              if t in cops:
+                  cops.erase(t)
+                  crime(stars + 1)
+                  ammo += 20
+              else:
+                  npcs.erase(t)
+                  crime(2)
+                  money += randi_range(20, 150)
+                  npcs.append(human(street_point(), Color.from_hsv(randf(), 0.5, 0.9)))
+              t.queue_free()
+
+          func walk(b: CharacterBody3D, dir: Vector3, speed: float, delta: float):
+              b.velocity.x = dir.x * speed
+              b.velocity.z = dir.z * speed
+              b.velocity.y = 0.0 if b.is_on_floor() else b.velocity.y - 20 * delta
+              if dir.length() > 0.1:
+                  b.rotation.y = atan2(-dir.x, -dir.z)
+              b.move_and_slide()
+
+          func _physics_process(delta):
+              cooldown -= delta
+              bank_wait -= delta
+              if car:
+                  var sp = move_toward(car.get_meta("speed"), -stick.y * 28, 18 * delta)
+                  car.rotation.y -= stick.x * delta * 2.0 * clamp(sp / 8, -1.0, 1.0)
+                  car.velocity = -car.global_transform.basis.z * sp
+                  car.velocity.y = -5
+                  car.move_and_slide()
+                  car.set_meta("speed", Vector2(car.get_real_velocity().x, car.get_real_velocity().z).length() * signf(sp))
+                  player.position = car.position
+                  if abs(sp) > 8:
+                      for n in npcs.duplicate():
+                          if n.position.distance_to(car.position) < 2.6:
+                              damage(n, 100)
+              else:
+                  walk(player, Vector3(stick.x, 0, stick.y), 8.0, delta)
+                  if fire_id != -1:
+                      shoot()
+              for n in npcs:
+                  if randf() < 0.005 or n.is_on_wall():
+                      n.set_meta("dir", Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU))
+                  walk(n, n.get_meta("dir"), 6.0 if stars > 0 else 2.0, delta)
+              police(delta)
+              missions(delta)
+
+          func police(delta):
+              var pos = me().position
+              spawn_t -= delta
+              if stars > 0 and cops.size() < stars * 3 and spawn_t <= 0:
+                  spawn_t = 2.0
+                  var at = pos + Vector3(30, 0, 0).rotated(Vector3.UP, randf() * TAU)
+                  at.x = clamp(round(at.x / CELL) * CELL + 5, 0, N * CELL)
+                  at.z = clamp(at.z, 0, N * CELL)
+                  at.y = 0.5
+                  var c = human(at, Color("1d4ed8"))
+                  box(c, Vector3(0.5, 0.15, 0.5), Vector3(0, 1.95, 0), Color.RED, true)
+                  c.set_meta("t", 1.0)
+                  cops.append(c)
+              var seen = false
+              for c in cops.duplicate():
+                  var to = pos - c.position
+                  to.y = 0
+                  if to.length() > 90 or stars == 0:
+                      cops.erase(c)
+                      c.queue_free()
+                      continue
+                  var dir = to.normalized()
+                  if c.is_on_wall():
+                      dir = dir.rotated(Vector3.UP, 1.3)
+                  walk(c, dir if to.length() > 8 else Vector3.ZERO, 5.0 + stars * 0.5, delta)
+                  if to.length() < 30 and can_see(c, me()):
+                      seen = true
+                      c.set_meta("t", c.get_meta("t") - delta)
+                      if c.get_meta("t") <= 0:
+                          c.set_meta("t", 1.2)
+                          if randf() < 0.5:
+                              hp -= 4 if car else 8
+              calm = 0.0 if seen else calm + delta
+              if stars > 0 and calm > 15:
+                  stars = 0
+              if hp <= 0:
+                  if car:
+                      toggle_car()
+                  player.position = home
+                  hp = 100.0
+                  stars = 0
+                  money = int(money * 0.8)
+
+          func missions(delta):
+              var m = MISSIONS[mission]
+              var pos = me().position
+              if pos.distance_to(bank_pos) < 4 and bank_wait <= 0 and not car:
+                  crime(3)
+                  rob += delta
+                  if rob > 5:
+                      money += 5000
+                      rob = 0.0
+                      bank_wait = 120.0
+                      if m.type == "bank":
+                          complete()
+              else:
+                  rob = 0.0
+              if m.type == "car" and car:
+                  complete()
+              elif m.type == "goto" and pos.distance_to(m.pos) < 6:
+                  complete()
+              elif m.type == "escape" and stars == 0:
+                  complete()
+
+          func complete():
+              money += MISSIONS[mission].pay
+              mission = (mission + 1) % MISSIONS.size()
+
+          func _process(delta):
+              var t = me()
+              var back = Vector3(0, 7, 11)
+              if car:
+                  back = car.global_transform.basis.z * 11 + Vector3(0, 6, 0)
+              cam.position = cam.position.lerp(t.position + back, min(1.0, delta * 5))
+              cam.look_at(t.position + Vector3(0, 1.5, 0))
+              sun.rotate_x(delta * 0.01)
+              sun.light_energy = clamp(-sun.global_transform.basis.z.y * -1.5, 0.1, 1.2)
+              var m = MISSIONS[mission]
+              marker.visible = m.type in ["goto", "bank"]
+              marker.position = (bank_pos if m.type == "bank" else m.pos) + Vector3(0, 10, 0)
+              hud.text = "$%d   HP %d   %s\n%s: %d\nЗадание: %s" % [money, int(hp), "★".repeat(stars) + "☆".repeat(5 - stars), WEAPONS[weapon].name, ammo, m.text]
+              if rob > 0:
+                  hud.text += "\nОграбление: %d%%" % int(rob * 20)
+          EOF
+
+      - name: Check scripts
+        run: |
+          godot --headless --path game --import
+          godot --headless --path game --quit-after 300 2>&1 | tee run.log
+          ! grep -E "SCRIPT ERROR|Parse Error" run.log
+
+      - name: Export APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          godot --headless --path game --export-debug "Android" "$PWD/city.apk"
+          test -f city.apk
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: GrandCity-APK-and-Logs
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            logs/build.txt
-          if-no-files-found: warn
-          retention-days: 3
+          name: city-outlaw-apk
+          path: city.apk
